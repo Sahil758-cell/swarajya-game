@@ -1,0 +1,598 @@
+import * as THREE from 'three';
+import { G } from './state.js';
+import { PI, TAU, clamp, lerp, wrap, lerpAngle, H, grad, FORTS } from './util.js';
+import { collide, los, lightAt, inGapF, gapHalf } from './world.js';
+import { makeRig, animateRig, tint, LOOKS, makeHorse, animateHorse } from './chars.js';
+import { sfx } from './audio.js';
+import { toast, addIzzat, flash } from './hud.js';
+
+const V1 = new THREE.Vector3(), V2 = new THREE.Vector3();
+let nextId = 1;
+const fwd = e => V1.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+export const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const ACTIVE_R = 150;
+
+function base(kind, look, x, z, extra) {
+  const rig = makeRig(look); G.scene.add(rig.root);
+  const e = Object.assign({ kind, rig, pos: new THREE.Vector3(x, H(x, z), z), yaw: 0, hp: 100, maxHp: 100, dead: false, crouch: false, speed: 0, atk: null, atkCD: 0, block: false, stun: 0, hitT: 0, id: nextId++, running: false, active: true }, extra);
+  rig.root.position.copy(e.pos);
+  return e;
+}
+export function removeEntity(e) { G.scene.remove(e.rig.root); }
+
+// ===================== PLAYER =====================
+export function createPlayer(x, z, yaw) {
+  if (G.player) removeEntity(G.player);
+  G.player = base('player', LOOKS.player, x, z, { team: 0, st: 100, vy: 0, air: false, climbing: false, roll: null, combo: -1, comboT: 0, stones: 6, blockT: 0, wasBlock: false, slingCD: 0, stepT: 0, hurtT: 0, yaw, name: 'Raghoji', riding: false });
+  return G.player;
+}
+
+// ===================== HORSE =====================
+export function ensureHorse(x, z) {
+  if (!G.horse) { const rig = makeHorse(); G.scene.add(rig.root); G.horse = { rig, pos: new THREE.Vector3(), yaw: 0, speed: 0, mounted: false, coming: false }; }
+  const h = G.horse; h.pos.set(x, H(x, z), z); h.mounted = false; h.coming = false; h.speed = 0; h.rig.root.visible = true;
+  return h;
+}
+export function callHorse() {
+  const p = G.player; if (!G.progress.horse || p.riding) return;
+  const h = G.horse && G.horse.rig.root.visible ? G.horse : null;
+  if (h && flatDist(h.pos, p.pos) < 40) { h.coming = true; sfx.whistle(); toast('Your horse is coming'); return; }
+  const a = p.yaw + PI + .6, x = p.pos.x + Math.sin(a) * 30, z = p.pos.z + Math.cos(a) * 30;
+  ensureHorse(x, z).coming = true; sfx.whistle(); toast('Your horse is coming');
+}
+export function mountHorse(on) {
+  const p = G.player, h = G.horse; if (!h) return;
+  if (on) { p.riding = true; h.mounted = true; h.coming = false; p.crouch = false; p.yaw = h.yaw; sfx.neigh(); }
+  else {
+    p.riding = false; h.mounted = false; h.speed = 0;
+    const s = h.yaw + PI / 2; p.pos.set(h.pos.x + Math.sin(s) * 1.3, 0, h.pos.z + Math.cos(s) * 1.3); collide(p.pos, h.pos.x, h.pos.z); p.pos.y = H(p.pos.x, p.pos.z);
+  }
+}
+function updateHorse(dt, dx, dz, moving, runKey) {
+  const h = G.horse; if (!h || !h.rig.root.visible) return;
+  const p = G.player;
+  if (h.mounted) {
+    const want = moving ? (runKey ? 14 : 6) : 0;
+    h.speed += (want - h.speed) * Math.min(1, dt * (want > h.speed ? 1.6 : 3));
+    if (moving) h.yaw = lerpAngle(h.yaw, Math.atan2(dx, dz), 1 - Math.exp(-3.2 * dt));
+    const nx = h.pos.x + Math.sin(h.yaw) * h.speed * dt, nz = h.pos.z + Math.cos(h.yaw) * h.speed * dt;
+    const rise = (H(nx, nz) - H(h.pos.x, h.pos.z)) / Math.max(.01, h.speed * dt);
+    if (rise > .85 && h.speed > .5) { h.speed *= .3; if (Math.random() < dt * 2) toast('Too steep for the horse'); }
+    else { const px = h.pos.x, pz = h.pos.z; h.pos.x = nx; h.pos.z = nz; collide(h.pos, px, pz, .9); }
+    h.pos.y = H(h.pos.x, h.pos.z);
+    p.pos.copy(h.pos); p.yaw = h.yaw; p.speed = h.speed; p.running = h.speed > 8;
+    if (h.speed > 6) { h.stepT = (h.stepT || 0) - dt * h.speed / 4; if (h.stepT <= 0) { h.stepT = 1; sfx.hoof(); G.noises.push({ x: h.pos.x, z: h.pos.z, r: 16, by: p, soft: true }); } }
+  } else if (h.coming) {
+    const d = flatDist(h.pos, p.pos);
+    if (d > 3) { const sp = d > 12 ? 12 : 4; h.yaw = lerpAngle(h.yaw, Math.atan2(p.pos.x - h.pos.x, p.pos.z - h.pos.z), 1 - Math.exp(-4 * dt)); const px = h.pos.x, pz = h.pos.z; h.pos.x += Math.sin(h.yaw) * sp * dt; h.pos.z += Math.cos(h.yaw) * sp * dt; collide(h.pos, px, pz, .9); h.pos.y = H(h.pos.x, h.pos.z); h.speed = sp; }
+    else { h.coming = false; h.speed = 0; }
+  } else h.speed = 0;
+  animateHorse(h.rig, h.speed, dt);
+  h.rig.root.position.copy(h.pos); h.rig.root.rotation.y = h.yaw;
+}
+
+export function updatePlayer(dt) {
+  const p = G.player, live = G.mode === 'play', k = live ? G.keys : {}, pr = live ? G.pressed : {}, pos = p.pos;
+  if (p.dead) { if (p.riding) mountHorse(false); animateRig(p.rig, { dead: true }, dt); p.rig.root.position.copy(pos); return; }
+  const cy = G.cam.yaw, f = V1.set(Math.sin(cy), 0, Math.cos(cy)), r = V2.set(-Math.cos(cy), 0, Math.sin(cy));
+  let dx = 0, dz = 0;
+  if (k.KeyW) { dx += f.x; dz += f.z; } if (k.KeyS) { dx -= f.x; dz -= f.z; }
+  if (k.KeyD) { dx += r.x; dz += r.z; } if (k.KeyA) { dx -= r.x; dz -= r.z; }
+  const tm = live ? G.touchMove : null;
+  if (tm && Math.hypot(tm.x, tm.y) > .2) { dx += r.x * tm.x - f.x * tm.y; dz += r.z * tm.x - f.z * tm.y; }
+  const moving = dx !== 0 || dz !== 0; if (moving) { const l = Math.hypot(dx, dz); dx /= l; dz /= l; }
+  const runKey = k.ShiftLeft || k.ShiftRight;
+  if (pr.KeyH) callHorse();
+  // ---- on horseback ----
+  if (p.riding) {
+    updateHorse(dt, dx, dz, moving, runKey);
+    p.block = false; p.climbing = false; p.air = false;
+    if (pr.attack) startPlayerAttack();
+    tickAttack(dt);
+    p.st = Math.min(100, p.st + 10 * dt);
+    if (p.slingCD > 0) p.slingCD -= dt;
+    animateRig(p.rig, { ride: true, speed: 0, attack: p.atk ? { kind: p.atk.kind, p: p.atk.t / p.atk.dur } : null }, dt);
+    const s = G.horse;
+    p.rig.root.position.set(s.pos.x, s.rig.body.position.y + s.pos.y + .1 - .97 + .52, s.pos.z); p.rig.root.rotation.y = p.yaw;
+    return;
+  }
+  updateHorse(dt, 0, 0, false, false);
+  const wantBlock = ((live && G.mouse.r) || k.KeyQ) && !p.roll && !p.atk;
+  if (wantBlock && !p.wasBlock) p.blockT = 0; else p.blockT += dt;
+  p.wasBlock = wantBlock; p.block = wantBlock && p.st > 0;
+  if (pr.KeyF && !p.roll && !p.air && p.st >= 18 && !p.climbing) {
+    p.roll = { t: 0, dx: moving ? dx : Math.sin(p.yaw), dz: moving ? dz : Math.cos(p.yaw) }; p.st -= 18; p.atk = null; sfx.roll();
+  }
+  const g = grad(pos.x, pos.z), steep = Math.hypot(g.x, g.z);
+  const uphill = moving ? g.x * dx + g.z * dz : 0;
+  const onSteep = steep > .95 && !p.air;
+  let speed = p.crouch ? 2.3 : 4.3, drain = 0;
+  p.climbing = false; p.running = false;
+  if (moving && uphill > .95 && !p.air) { p.climbing = true; speed = 2.1; drain = 12; if (p.st <= 0) speed = 0; }
+  else if (moving && runKey && !p.crouch && p.st > 0 && !p.block) { speed = 7.6; drain = 13; p.running = true; }
+  if (p.block) speed = Math.min(speed, 2);
+  if (p.atk) speed *= .35;
+  if (onSteep && !p.climbing) drain = Math.max(drain, moving && uphill < -.5 ? 0 : 4);
+  if (drain > 0) p.st = Math.max(0, p.st - drain * dt);
+  else if (!p.block && !onSteep && !p.roll) p.st = Math.min(100, p.st + 18 * dt);
+  const px = pos.x, pz = pos.z;
+  if (p.roll) {
+    p.roll.t += dt;
+    const sp = 8.5 * (1 - p.roll.t / .55);
+    pos.x += p.roll.dx * sp * dt; pos.z += p.roll.dz * sp * dt; p.yaw = Math.atan2(p.roll.dx, p.roll.dz);
+    if (p.roll.t >= .55) p.roll = null;
+  } else if (moving && speed > 0) {
+    pos.x += dx * speed * dt; pos.z += dz * speed * dt;
+    if (!p.atk && !p.block) p.yaw = lerpAngle(p.yaw, Math.atan2(dx, dz), 1 - Math.exp(-12 * dt));
+  }
+  if (p.block || p.atk) {
+    const t = nearestEnemy(p, 4);
+    const want = t ? Math.atan2(t.pos.x - pos.x, t.pos.z - pos.z) : cy;
+    p.yaw = lerpAngle(p.yaw, want, 1 - Math.exp(-14 * dt));
+  }
+  if (onSteep && p.st <= 0) {
+    pos.x -= g.x / steep * 4 * dt; pos.z -= g.z / steep * 4 * dt;
+    if (Math.random() < dt * 1.5) toast('Too tired! You are slipping', 'bad');
+  }
+  collide(pos, px, pz);
+  const gy = H(pos.x, pos.z);
+  if (pr.Space && !p.air && !p.climbing && !p.roll && p.st > 10) { p.vy = 6.2; p.air = true; p.st -= 10; }
+  if (p.air) { p.vy -= 18 * dt; pos.y += p.vy * dt; if (pos.y <= gy) { pos.y = gy; p.air = false; p.vy = 0; sfx.step(true); } }
+  else pos.y = gy;
+  p.speed = p.roll ? 0 : (moving ? speed : 0);
+  p.stepT -= dt * (p.speed > 0 ? p.speed / 2.2 : 0);
+  if (p.stepT <= 0 && p.speed > 0 && !p.air) { p.stepT = 1; sfx.step(p.running); if (p.running) G.noises.push({ x: pos.x, z: pos.z, r: 7, by: p, soft: true }); }
+  if (pr.attack) startPlayerAttack();
+  tickAttack(dt);
+  if (p.hurtT > 0) p.hurtT -= dt;
+  if (p.slingCD > 0) p.slingCD -= dt;
+  if (pr.KeyR) throwStone();
+  animateRig(p.rig, { speed: p.speed, crouch: p.crouch, climb: p.climbing, air: p.air, block: p.block, attack: p.atk ? { kind: p.atk.kind, p: p.atk.t / p.atk.dur } : null, roll: p.roll ? p.roll.t / .55 : 0, hit: p.hurtT > 0 ? p.hurtT / .3 : 0 }, dt);
+  p.rig.root.position.copy(pos); p.rig.root.rotation.y = p.yaw;
+}
+function tickAttack(dt) {
+  const p = G.player;
+  if (p.comboT > 0) p.comboT -= dt;
+  if (p.atkCD > 0) p.atkCD -= dt;
+  if (p.atk) {
+    const a = p.atk; a.t += dt;
+    if (!a.hit && a.t / a.dur >= .42) { a.hit = true; resolvePlayerStrike(a); }
+    if (a.t >= a.dur) { p.atk = null; p.comboT = .5; p.atkCD = a.kind === 2 ? .45 : .06; }
+  }
+}
+
+function startPlayerAttack() {
+  const p = G.player;
+  if (p.atk || p.roll || p.atkCD > 0 || p.st < 8 || p.block) return;
+  let near = null, nd = p.riding ? 4 : 3.2;
+  for (const g of G.guards) { if (g.dead || !g.active) continue; const d = flatDist(g.pos, p.pos); if (d < nd && Math.abs(g.pos.y - p.pos.y) < 1.7) { nd = d; near = g; } }
+  if (near && !p.riding) p.yaw = Math.atan2(near.pos.x - p.pos.x, near.pos.z - p.pos.z);
+  const t = p.riding ? near : targetInFront(p, 2.7);
+  let kind;
+  if (t && !p.riding && (t.stun > 0 || isUnawareFromBehind(t))) kind = 3;
+  else { p.combo = p.comboT > 0 ? (p.combo + 1) % 3 : 0; kind = p.riding ? 1 : [1, 0, 2][p.combo]; }
+  const dur = kind === 3 ? .75 : [.5, .44, .5][kind];
+  p.atk = { kind, t: 0, dur, hit: false, target: kind === 3 || p.riding ? t : null };
+  p.st -= kind === 0 ? 12 : 8;
+  sfx.swing();
+}
+function isUnawareFromBehind(g) {
+  if (g.kind !== 'guard' || g.dead || g.type === 'boss') return false;
+  if (g.state === 'chase' || g.detect > .75) return false;
+  const p = G.player, gf = fwd(g), tx = p.pos.x - g.pos.x, tz = p.pos.z - g.pos.z, d = Math.hypot(tx, tz) || 1;
+  return gf.x * tx / d + gf.z * tz / d < -.15 || p.crouch || g.state === 'sleep';
+}
+function targetInFront(e, reach) {
+  const f = fwd(e), fx = f.x, fz = f.z;
+  let best = null, bd = 1e9;
+  for (const g of G.guards) {
+    if (g.dead || !g.active) continue;
+    const dx = g.pos.x - e.pos.x, dz = g.pos.z - e.pos.z, d = Math.hypot(dx, dz);
+    if (d > reach || Math.abs(g.pos.y - e.pos.y) > 1.7) continue;
+    if ((fx * dx + fz * dz) / (d || 1) < .25 && d > .9) continue;
+    if (d < bd) { bd = d; best = g; }
+  }
+  return best;
+}
+function nearestEnemy(e, range) {
+  let best = null, bd = range;
+  for (const g of G.guards) { if (g.dead || !g.active) continue; const d = flatDist(g.pos, e.pos); if (d < bd && (g.state === 'chase' || e.atk)) { bd = d; best = g; } }
+  return best;
+}
+const team0 = () => [G.player, ...G.allies];
+
+function resolvePlayerStrike(a) {
+  const p = G.player;
+  let g = (a.kind === 3 || p.riding) && a.target && !a.target.dead ? a.target : targetInFront(p, a.kind === 2 ? 2.9 : 2.6);
+  if (p.riding && g && flatDist(g.pos, p.pos) > 4) g = null;
+  if (!g) return;
+  if (a.kind === 3) { kill(g, g.state !== 'chase' ? 'silent' : 'finisher'); G.cam.shake = .25; return; }
+  if (!p.riding && isUnawareFromBehind(g)) { kill(g, 'silent'); return; }
+  const gf = fwd(g), facing = gf.x * (p.pos.x - g.pos.x) + gf.z * (p.pos.z - g.pos.z) > 0;
+  const blockChance = g.type === 'boss' ? .5 : g.type === 'officer' ? .45 : .26;
+  if (g.state === 'chase' && !g.atk && g.stun <= 0 && facing && Math.random() < blockChance) {
+    sfx.clang(); g.blockT = .35; p.atkCD = .35; p.st = Math.max(0, p.st - 6); return;
+  }
+  const dmg = a.kind === 0 ? 2 : p.riding ? 2 : 1;
+  g.hp -= dmg; g.hitT = .3; sfx.hit(); G.cam.shake = .12;
+  if (g.atk && (dmg > 1 || Math.random() < .5) && g.type !== 'boss') { g.atk = null; tint(g.rig, 0); }
+  alertGuard(g, p);
+  makeNoise(p.pos.x, p.pos.z, 14, p);
+  if (g.hp <= 0) kill(g, 'fight');
+}
+
+export function kill(e, how) {
+  if (e.dead) return;
+  e.dead = true; e.hp = 0; e.atk = null; tint(e.rig, 0);
+  if (e.token) { e.token = false; G.attackTokens--; }
+  if (e.kind === 'guard') {
+    sfx.kill(); G.stats.kills++;
+    if (e.rig.flame) { e.rig.flame.visible = false; e.rig.flame.userData.glow.visible = false; }
+    if (how === 'silent') { G.stats.silent++; addIzzat(60, 'Silent takedown'); }
+    else if (how === 'finisher') addIzzat(40, 'Finisher');
+    else if (how === 'fight') addIzzat(e.type === 'boss' ? 150 : 25, e.type === 'boss' ? e.name + ' defeated' : 'Enemy defeated');
+    G.hooks.guardDown?.(e, how);
+  } else if (e.kind === 'ally') {
+    if (!e.extra) { G.stats.lostAllies++; addIzzat(-50, e.name + ' has fallen'); }
+    G.hooks.allyDown?.(e);
+  }
+}
+
+export function damagePlayer(src, dmg) {
+  const p = G.player; if (p.dead || G.mode !== 'play') return;
+  if (p.roll && p.roll.t < .42) return;
+  const f = fwd(p), tx = src.pos.x - p.pos.x, tz = src.pos.z - p.pos.z, d = Math.hypot(tx, tz) || 1;
+  const facing = (f.x * tx + f.z * tz) / d > .15;
+  if (p.block && facing) {
+    if (p.blockT < .24) {
+      src.stun = src.type === 'boss' ? 1.1 : 1.6; src.atk = null; tint(src.rig, 0);
+      sfx.parry(); flash('parry'); G.slowmo = .5; G.stats.parries++;
+      addIzzat(15, 'Perfect parry'); return;
+    }
+    if (p.st >= 16) { p.st -= 16; sfx.clang(); G.cam.shake = .08; return; }
+    p.st = 0; dmg *= .6; toast('Guard broken!', 'bad');
+  }
+  p.hp -= dmg; p.hurtT = .3; sfx.hurt(); flash('hurt'); G.cam.shake = .3;
+  if (p.atk && Math.random() < .5) p.atk = null;
+  if (p.riding && Math.random() < .35) { mountHorse(false); toast('Knocked off your horse!', 'bad'); }
+  if (p.hp <= 0) { p.hp = 0; p.dead = true; G.hooks.playerDied?.(); }
+}
+
+// ===================== SLING =====================
+const stoneGeo = new THREE.SphereGeometry(.07, 6, 4), stoneMat = new THREE.MeshLambertMaterial({ color: 0x8a8070 });
+function throwStone() {
+  const p = G.player;
+  if (p.stones <= 0) { toast('No sling stones left'); return; }
+  if (p.slingCD > 0 || p.atk || p.roll) return;
+  p.slingCD = 1.2; p.stones--; G.stats.stones++;
+  const cam = G.camera, dir = new THREE.Vector3(); cam.getWorldDirection(dir);
+  const start = p.pos.clone(); start.y += 1.7;
+  let aim = null; const o = cam.position.clone();
+  for (let s = 2; s < 34; s += .5) { V1.copy(o).addScaledVector(dir, s); if (V1.y < H(V1.x, V1.z) || s > 33) { aim = V1.clone(); break; } }
+  if (!aim) aim = o.clone().addScaledVector(dir, 32);
+  const dist = flatDist(aim, start), T = clamp(dist / 20, .25, 1.6);
+  const vel = new THREE.Vector3((aim.x - start.x) / T, (aim.y - start.y + .5 * 14 * T * T) / T, (aim.z - start.z) / T);
+  const m = new THREE.Mesh(stoneGeo, stoneMat); m.position.copy(start); G.scene.add(m);
+  G.projectiles.push({ m, vel, t: 0 });
+  if (!p.riding) p.yaw = Math.atan2(dir.x, dir.z);
+  sfx.sling();
+}
+function updateProjectiles(dt) {
+  for (let i = G.projectiles.length - 1; i >= 0; i--) {
+    const s = G.projectiles[i]; s.t += dt;
+    s.vel.y -= 14 * dt; s.m.position.addScaledVector(s.vel, dt);
+    const q = s.m.position;
+    let done = q.y < H(q.x, q.z) || s.t > 3;
+    for (const g of G.guards) {
+      if (g.dead || !g.active) continue;
+      if (Math.hypot(q.x - g.pos.x, q.z - g.pos.z) < .45 && q.y > g.pos.y + 1.2 && q.y < g.pos.y + 2.1) {
+        g.stun = Math.max(g.stun, g.type === 'boss' ? .5 : 1.3); g.hitT = .3; sfx.hit(); alertGuard(g, G.player, .8); done = true; toast('Stone hit! He is dazed', 'good'); break;
+      }
+    }
+    if (done) { G.scene.remove(s.m); G.projectiles.splice(i, 1); sfx.thud(); makeNoise(q.x, q.z, 11, null); }
+  }
+}
+export function makeNoise(x, z, r, by) { G.noises.push({ x, z, r, by }); }
+
+// ===================== GUARDS =====================
+// def: { id, type: sword|spear|officer|boss, fac, torch, wps:[[x,z]...], yaw, chat, sleep, march:{path,speed}, state, name, hp }
+export function clearGuards() { for (const g of G.guards) removeEntity(g); G.guards.length = 0; G.attackTokens = 0; }
+export function spawnGuards(defs, deadIds = []) { defs.forEach((d, i) => { if (!deadIds.includes(d.id)) makeGuard(d, i); }); }
+export function makeGuard(d, i = 0) {
+  const look = LOOKS.guard(i, d.type, d.fac || 'adil'); look.torch = !!d.torch;
+  const [x, z] = d.wps[0];
+  const hp = d.hp ?? (d.type === 'boss' ? 12 : d.type === 'officer' ? 5 : 3);
+  const g = base('guard', look, x, z, {
+    team: 1, gid: d.id, type: d.type, fac: d.fac || 'adil', name: d.name, torch: !!d.torch, wps: d.wps.map(([x, z]) => new THREE.Vector3(x, H(x, z), z)), wpi: 0, wait: 0,
+    yaw: d.yaw ?? 0, baseYaw: d.yaw ?? 0, hp, maxHp: hp, state: d.state || (d.sleep ? 'sleep' : d.chat ? 'chat' : 'patrol'), chatWith: d.chat || 0,
+    detect: d.state === 'chase' ? 1 : 0, target: null, lastSeen: new THREE.Vector3(), lostT: 0, susT: 0, bellT: 0, searchT: 0, searchTarget: null, vigilant: !!d.vigilant,
+    ph: Math.random() * 10, found: false, token: false, strafe: Math.random() < .5 ? 1 : -1, blockT: 0, reach: d.type === 'spear' ? 2.6 : d.type === 'boss' ? 2.5 : 2.15,
+    march: d.march ? { path: d.march.path.map(([x, z]) => ({ x, z })), i: 0, speed: d.march.speed || 1.8 } : null, tag: d.tag, noBell: !!d.noBell,
+  });
+  if (g.wps.length > 1) g.yaw = Math.atan2(g.wps[1].x - g.wps[0].x, g.wps[1].z - g.wps[0].z);
+  if (g.state === 'chase') { g.target = G.player; g.lastSeen.copy(G.player ? G.player.pos : g.pos); }
+  G.guards.push(g); return g;
+}
+
+function visibilityOf(e) {
+  const L = lightAt(e.pos.x, e.pos.y + 1, e.pos.z);
+  return (.3 + .9 * L) * (e.crouch ? .55 : 1) * (e.running ? 1.35 : 1) * (e.climbing ? .85 : 1) * (e.riding ? 1.7 : 1);
+}
+function sees(g, e, vis) {
+  if (e.dead) return -1;
+  const dx = e.pos.x - g.pos.x, dz = e.pos.z - g.pos.z, d = Math.hypot(dx, dz);
+  if (d < 1.5 && Math.abs(e.pos.y - g.pos.y) < 2) return 0;
+  let range = 17 * vis * (g.vigilant ? 1.3 : 1) * (G.alarm ? 1.35 : 1);
+  if (g.state === 'chat') range *= .55;
+  if (g.state === 'sleep') range = Math.min(range, 2.5);
+  if (d > range) return -1;
+  const f = fwd(g), c = (f.x * dx + f.z * dz) / d;
+  if (c < (d < 5 ? -.1 : .5)) return -1;
+  const eye = g.pos.y + 1.7, ty = e.pos.y + (e.riding ? 2.3 : e.crouch ? .8 : 1.45);
+  if (!los(g.pos.x, eye, g.pos.z, e.pos.x, ty, e.pos.z)) return -1;
+  return clamp(d / range + (c < .5 ? .35 : 0), 0, 1);
+}
+export function alertGuard(g, who, level = 1) {
+  if (g.dead) return;
+  g.detect = Math.max(g.detect, level); g.lastSeen.copy(who.pos); g.target = who;
+  if (g.detect >= 1 && g.state !== 'chase') enterChase(g, who);
+}
+function enterChase(g, who) {
+  g.state = 'chase'; g.detect = 1; g.target = who; g.lostT = 0;
+  if (G.bell && !G.alarm && !g.noBell) { g.bellT = g.type === 'officer' ? 2.4 : 3.3; sfx.spot(); toast('Spotted! Stop him before the bell rings', 'bad'); }
+  else if (!G.mission || G.mission.stealthy) sfx.spot();
+  G.hooks.spotted?.(g);
+  for (const o of G.guards) if (!o.dead && o.active && o !== g && o.state !== 'chase' && flatDist(o.pos, g.pos) < 10) { o.detect = Math.max(o.detect, .7); o.lastSeen.copy(who.pos); if (o.state !== 'search') o.state = 'suspicious'; o.susT = 0; }
+}
+export function triggerAlarm() {
+  if (G.alarm) return;
+  G.alarm = true; sfx.bell(); addIzzat(-150, 'The bell rang');
+  for (const g of G.guards) g.vigilant = true;
+  G.hooks.alarm?.();
+}
+
+// route through a gate when the target is on the other side of a fort wall
+function navPoint(from, tx, tz) {
+  for (const f of FORTS) {
+    const ri = Math.hypot(from.x - f.x, from.z - f.z) < f.rw, rt = Math.hypot(tx - f.x, tz - f.z) < f.rw;
+    if (ri === rt) continue;
+    if (Math.hypot(from.x - f.x, from.z - f.z) > f.rw + 60 && Math.hypot(tx - f.x, tz - f.z) > f.rw + 60) continue;
+    let best = null, bd = 1e9;
+    for (const gp of f.gaps) {
+      if (gapHalf(f, gp) <= .01) continue;
+      const s = Math.sin(gp[0]), c = Math.cos(gp[0]);
+      const ix = f.x + s * (f.rw - 2.2), iz = f.z + c * (f.rw - 2.2), ox = f.x + s * (f.rw + 2.6), oz = f.z + c * (f.rw + 2.6);
+      const [nx, nz, fx, fz] = ri ? [ix, iz, ox, oz] : [ox, oz, ix, iz];
+      const d = Math.hypot(from.x - nx, from.z - nz) + Math.hypot(fx - tx, fz - tz);
+      if (d < bd) { bd = d; best = [nx, nz, fx, fz]; }
+    }
+    if (!best) return [tx, tz];
+    if (Math.hypot(from.x - best[0], from.z - best[1]) > 1.2) return [best[0], best[1]];
+    return [best[2], best[3]];
+  }
+  return [tx, tz];
+}
+export function moveTo(e, tx, tz, speed, dt, face = true) {
+  [tx, tz] = navPoint(e.pos, tx, tz);
+  const dx = tx - e.pos.x, dz = tz - e.pos.z, d = Math.hypot(dx, dz);
+  if (d < .25) { e.speed = 0; return true; }
+  if (face) e.yaw = lerpAngle(e.yaw, Math.atan2(dx, dz), 1 - Math.exp(-7 * dt));
+  const px = e.pos.x, pz = e.pos.z, s = Math.min(speed, d / dt);
+  e.pos.x += dx / d * s * dt; e.pos.z += dz / d * s * dt;
+  collide(e.pos, px, pz, .32); e.pos.y = H(e.pos.x, e.pos.z); e.speed = speed;
+  return false;
+}
+function faceTo(e, x, z, dt, k = 6) { e.yaw = lerpAngle(e.yaw, Math.atan2(x - e.pos.x, z - e.pos.z), 1 - Math.exp(-k * dt)); }
+function separate(list) {
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const a = list[i], b = list[j]; if (a.dead || b.dead) continue;
+    const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z; if (dx > 1 || dx < -1 || dz > 1 || dz < -1) continue;
+    const d = Math.hypot(dx, dz);
+    if (d < .75 && d > 1e-3) { const push = (.75 - d) / 2; a.pos.x -= dx / d * push; a.pos.z -= dz / d * push; b.pos.x += dx / d * push; b.pos.z += dz / d * push; }
+  }
+}
+
+function guardAttack(g, t, dt) {
+  const a = g.atk; a.t += dt;
+  const p = a.t / a.dur;
+  tint(g.rig, p < .6 ? p / .6 * .55 : 0);
+  if (!a.hit && p >= .62) {
+    a.hit = true;
+    const d = flatDist(g.pos, t.pos), f = fwd(g);
+    if (d < g.reach + .35 && (f.x * (t.pos.x - g.pos.x) + f.z * (t.pos.z - g.pos.z)) / (d || 1) > .3) {
+      const dmg = g.type === 'boss' ? 34 : g.type === 'officer' ? 30 : g.type === 'spear' ? 25 : 22;
+      if (t === G.player) damagePlayer(g, dmg);
+      else if (Math.random() < (t.hero ? .35 : .55)) { t.hp -= dmg * .7; t.hitT = .3; sfx.hit(); if (t.hp <= 0) kill(t); } else sfx.clang();
+    }
+  }
+  if (a.t >= a.dur) { g.atk = null; g.atkCD = (g.type === 'boss' ? .55 : g.type === 'officer' ? .8 : 1.1) + Math.random() * .7; tint(g.rig, 0); if (g.token) { g.token = false; G.attackTokens--; g.tokenCD = .8; } }
+}
+
+export function updateGuards(dt) {
+  const t0 = team0().filter(e => !e.dead);
+  const vis = new Map(t0.map(e => [e, visibilityOf(e)]));
+  const pp = G.player.pos;
+  for (const g of G.guards) {
+    const d = flatDist(g.pos, pp);
+    g.active = d < ACTIVE_R || g.state === 'chase' && d < 250 || !!g.march;
+    g.rig.root.visible = d < 190;
+  }
+  for (const n of G.noises) for (const g of G.guards) {
+    if (g.dead || !g.active || g.state === 'chase') continue;
+    const d = Math.hypot(g.pos.x - n.x, g.pos.z - n.z); if (d > n.r) continue;
+    if (n.soft && g.state === 'sleep' && d > 3) continue;
+    g.lastSeen.set(n.x, H(n.x, n.z), n.z);
+    g.detect = Math.max(g.detect, n.soft ? .4 : .55);
+    if (g.state !== 'search') { if (g.state !== 'suspicious') sfx.huh(); g.state = 'suspicious'; g.susT = 0; }
+  }
+  for (const g of G.guards) {
+    const r = g.rig;
+    if (!g.active) continue;
+    if (g.dead) { animateRig(r, { dead: true }, dt); r.root.position.copy(g.pos); r.root.rotation.y = g.yaw; continue; }
+    if (g.stun > 0) g.stun -= dt;
+    if (g.hitT > 0) g.hitT -= dt;
+    if (g.blockT > 0) g.blockT -= dt;
+    if (g.tokenCD > 0) g.tokenCD -= dt;
+    let best = null, bs = 2;
+    for (const e of t0) { if (Math.abs(e.pos.x - g.pos.x) > 40 || Math.abs(e.pos.z - g.pos.z) > 40) continue; const s = sees(g, e, vis.get(e)); if (s >= 0 && s < bs) { bs = s; best = e; } }
+    if (best) {
+      g.lastSeen.copy(best.pos); g.lostT = 0;
+      if (g.state !== 'chase') g.target = best;
+      const gain = (1.8 * (1 - bs) + .3) * (g.state === 'search' ? 1.5 : 1) * (g.state === 'sleep' ? .5 : 1);
+      g.detect = Math.min(1, g.detect + dt * gain);
+      if (g.state === 'sleep' && g.detect > .3) { g.state = 'suspicious'; g.susT = 0; sfx.huh(); }
+    } else {
+      g.lostT += dt;
+      if (g.state === 'patrol' || g.state === 'chat' || (g.state === 'suspicious' && g.susT > 4)) g.detect = Math.max(0, g.detect - dt * .16);
+    }
+    if (g.state !== 'chase' && g.state !== 'sleep') for (const b of G.guards) {
+      if (!b.dead || b.found || !b.active) continue;
+      const bd = flatDist(g.pos, b.pos); if (bd > 13 || bd < .1) continue;
+      const f = fwd(g);
+      if ((f.x * (b.pos.x - g.pos.x) + f.z * (b.pos.z - g.pos.z)) / bd > .45 && los(g.pos.x, g.pos.y + 1.7, g.pos.z, b.pos.x, b.pos.y + .3, b.pos.z)) {
+        b.found = true; g.vigilant = true; g.state = 'search'; g.searchT = 10; g.lastSeen.copy(b.pos); g.searchTarget = null; g.detect = Math.max(g.detect, .6);
+        toast('A guard found a body!', 'bad'); sfx.huh();
+      }
+    }
+    if (g.detect >= 1 && g.state !== 'chase') enterChase(g, g.target || G.player);
+    else if ((g.state === 'patrol' || g.state === 'chat') && g.detect > .35) { g.state = 'suspicious'; g.susT = 0; sfx.huh(); }
+    g.speed = 0;
+    let guardPose = false;
+    if (g.stun > 0) { }
+    else if (g.state === 'patrol' || g.state === 'chat' || g.state === 'sleep') {
+      if (g.state === 'sleep') { }
+      else if (g.march) {
+        const m = g.march, w = m.path[m.i];
+        if (w && moveTo(g, w.x, w.z, m.speed, dt)) { m.i++; if (m.i >= m.path.length) { G.hooks.marchEnd?.(g); m.i = m.path.length - 1; } }
+      }
+      else if (g.wps.length === 1) {
+        if (moveTo(g, g.wps[0].x, g.wps[0].z, 1.4, dt)) {
+          if (g.state === 'chat') { const o = G.guards.find(x => x.gid === g.chatWith && !x.dead); if (o) faceTo(g, o.pos.x, o.pos.z, dt, 3); else g.state = 'patrol'; }
+          else g.yaw = lerpAngle(g.yaw, g.baseYaw + Math.sin(G.time * .42 + g.ph) * 1.0, dt * 2);
+        }
+      } else if (g.wait > 0) { g.wait -= dt; g.yaw += Math.sin(G.time * 1.2 + g.ph) * dt * .9; }
+      else { const w = g.wps[g.wpi]; if (moveTo(g, w.x, w.z, 1.6, dt)) { g.wpi = (g.wpi + 1) % g.wps.length; g.wait = 1.3 + Math.random() * 1.8; } }
+    } else if (g.state === 'suspicious') {
+      g.susT += dt;
+      if (g.susT < 1.3) faceTo(g, g.lastSeen.x, g.lastSeen.z, dt, 4);
+      else if (moveTo(g, g.lastSeen.x, g.lastSeen.z, 1.6, dt)) g.yaw += dt * 1.5;
+      if (g.susT > 9 || (g.detect < .1 && g.susT > 2)) g.state = g.chatWith ? 'chat' : 'patrol';
+    } else if (g.state === 'search') {
+      g.searchT -= dt;
+      if (!g.searchTarget || moveTo(g, g.searchTarget.x, g.searchTarget.z, 2.5, dt)) g.searchTarget = { x: g.lastSeen.x + (Math.random() - .5) * 12, z: g.lastSeen.z + (Math.random() - .5) * 12 };
+      if (g.searchT <= 0) { g.state = 'patrol'; g.detect = .25; }
+    } else if (g.state === 'chase') {
+      if (G.bell && !G.alarm && !g.noBell && g.bellT > 0) { g.bellT -= dt; if (g.bellT <= 0) triggerAlarm(); }
+      let t = g.target;
+      if (!t || t.dead) { t = g.target = t0.slice().sort((a, b) => flatDist(a.pos, g.pos) - flatDist(b.pos, g.pos))[0] || null; }
+      // switch to a closer ally attacking us
+      if (t && Math.random() < dt * .5) { for (const a of G.allies) if (!a.dead && a.target === g && flatDist(a.pos, g.pos) < flatDist(t.pos, g.pos) - 1) { t = g.target = a; break; } }
+      if (!t) { g.state = 'search'; g.searchT = 6; }
+      else {
+        const d = flatDist(g.pos, t.pos), seen = g.lostT === 0 || t !== G.player;
+        guardPose = true;
+        if (g.atk) { faceTo(g, t.pos.x, t.pos.z, dt, 5); guardAttack(g, t, dt); }
+        else {
+          if (g.atkCD > 0) g.atkCD -= dt;
+          const isP = t === G.player, maxTok = g.type === 'boss' ? 9 : 2;
+          if (isP && !g.token && d < 4 && (G.attackTokens < 2 || g.type === 'boss') && !(g.tokenCD > 0)) { g.token = true; G.attackTokens++; }
+          if (isP && g.token && d > 6) { g.token = false; G.attackTokens--; }
+          const canAttack = !isP || g.token;
+          if (canAttack && d < g.reach && g.atkCD <= 0) { g.atk = { t: 0, dur: g.type === 'spear' ? 1.0 : g.type === 'boss' ? .8 : .9, hit: false }; faceTo(g, t.pos.x, t.pos.z, dt, 9); }
+          else if (!canAttack && d < 5) {
+            const ang = Math.atan2(g.pos.x - t.pos.x, g.pos.z - t.pos.z) + g.strafe * dt * .5;
+            moveTo(g, t.pos.x + Math.sin(ang) * 3.4, t.pos.z + Math.cos(ang) * 3.4, 2.2, dt, false); faceTo(g, t.pos.x, t.pos.z, dt, 8);
+          } else if (d > (canAttack ? g.reach * .8 : 3.4)) {
+            const tx = seen ? t.pos.x : g.lastSeen.x, tz = seen ? t.pos.z : g.lastSeen.z;
+            moveTo(g, tx, tz, d > 6 ? (t.riding ? 6.5 : 5.3) : 3.5, dt);
+          } else faceTo(g, t.pos.x, t.pos.z, dt, 8);
+        }
+        if (g.lostT > 6 && !g.relentless) { g.state = 'search'; g.searchT = 9; g.searchTarget = null; g.detect = .6; if (g.token) { g.token = false; G.attackTokens--; } }
+      }
+    }
+    animateRig(r, {
+      speed: g.speed, attack: g.atk ? { kind: g.type === 'spear' ? 2 : (g.gid % 2 ? 0 : 1), p: g.atk.t / g.atk.dur } : null,
+      block: g.blockT > 0, hit: g.hitT > 0 ? g.hitT / .3 : 0, guard: guardPose && !g.atk && g.blockT <= 0, torch: g.torch, carry: g.type === 'spear' ? 'spear' : null,
+      crouch: g.state === 'sleep', lookX: g.stun > 0 ? Math.sin(G.time * 6) * .3 : 0
+    }, dt);
+    r.root.position.copy(g.pos); r.root.rotation.y = g.yaw;
+    if (g.state === 'sleep') r.root.position.y -= .25;
+  }
+  separate([...G.guards.filter(g => g.active), ...t0]);
+}
+
+// ===================== ALLIES =====================
+// opts: { slot, mode: follow|assault|hold|guard, look, hero, extra (not part of your squad), hp, name, holdPos }
+export function createAlly(name, i, x, z, opts = {}) {
+  const look = opts.look || LOOKS.ally(i);
+  const a = base('ally', look, x, z, { team: 0, name, hp: opts.hp || 80, maxHp: opts.hp || 80, slot: opts.slot || [0, -2], mode: opts.mode || 'follow', extra: !!opts.extra, hero: !!opts.hero, holdPos: opts.holdPos ? new THREE.Vector3(opts.holdPos[0], 0, opts.holdPos[1]) : null, target: null, yaw: opts.yaw || 0, range: opts.range || 14 });
+  G.allies.push(a); return a;
+}
+export function clearAllies(keepSquad = false) {
+  for (let i = G.allies.length - 1; i >= 0; i--) { const a = G.allies[i]; if (keepSquad && a.squad) continue; removeEntity(a); G.allies.splice(i, 1); }
+}
+export function updateAllies(dt) {
+  const p = G.player;
+  for (const a of G.allies) {
+    const r = a.rig;
+    const far = flatDist(a.pos, p.pos);
+    r.root.visible = far < 190;
+    if (a.dead) { animateRig(r, { dead: true }, dt); r.root.position.copy(a.pos); r.root.rotation.y = a.yaw; continue; }
+    if (a.hitT > 0) a.hitT -= dt;
+    if (a.atkCD > 0) a.atkCD -= dt;
+    a.speed = 0; a.running = false; a.climbing = false;
+    const cine = G.mode === 'cutscene' || G.mode === 'talk';
+    const mode = cine ? 'idle' : a.squad ? G.squadMode : a.mode;
+    let t = a.target && !a.target.dead ? a.target : null;
+    if (!cine && (!t || Math.random() < dt)) {
+      const rng = mode === 'assault' ? 220 : a.range; let bd = rng; t = null;
+      for (const g of G.guards) {
+        if (g.dead || !g.active) continue;
+        if (mode !== 'assault' && g.state !== 'chase') continue;
+        const d = flatDist(g.pos, a.pos); if (d < bd) { bd = d; t = g; }
+      }
+      a.target = t;
+    }
+    if (t && !cine && (mode !== 'hold' || flatDist(t.pos, a.pos) < 6)) {
+      const d = flatDist(a.pos, t.pos);
+      if (a.atk) {
+        a.atk.t += dt; faceTo(a, t.pos.x, t.pos.z, dt, 8);
+        if (!a.atk.hit && a.atk.t / a.atk.dur > .45) {
+          a.atk.hit = true;
+          if (d < 2.6) {
+            if (t.state !== 'chase' && t.stun <= 0 && t.type !== 'boss') { kill(t, 'ally'); if (a.squad) addIzzat(10, a.name + ' takes him down'); }
+            else if (Math.random() < (t.stun > 0 ? .9 : a.hero ? .6 : t.type === 'boss' ? .2 : .42)) { t.hp -= a.hero ? 2 : 1; t.hitT = .3; sfx.hit(); alertGuard(t, a); if (t.hp <= 0) kill(t, 'ally'); }
+            else { sfx.clang(); t.blockT = .3; }
+          }
+        }
+        if (a.atk.t >= a.atk.dur) { a.atk = null; a.atkCD = (a.hero ? .6 : 1) + Math.random() * .9; }
+      } else if (d > 1.9) { moveTo(a, t.pos.x, t.pos.z, d > 5 ? 6.6 : 4, dt); a.running = d > 5; }
+      else if (a.atkCD <= 0) a.atk = { kind: Math.floor(Math.random() * 3), t: 0, dur: .55, hit: false };
+      else faceTo(a, t.pos.x, t.pos.z, dt, 8);
+      a.crouch = false;
+    } else if (mode === 'hold' || mode === 'guard') {
+      if (!a.holdPos) a.holdPos = a.pos.clone();
+      moveTo(a, a.holdPos.x, a.holdPos.z, 2.3, dt); a.crouch = mode === 'hold';
+    } else if (mode === 'follow') {
+      const s = Math.sin(p.yaw), c = Math.cos(p.yaw), [ox, oz] = a.slot;
+      const back = p.riding ? 1.8 : 1;
+      const tx = p.pos.x + c * ox + s * oz * back, tz = p.pos.z - s * ox + c * oz * back;
+      const d = Math.hypot(tx - a.pos.x, tz - a.pos.z);
+      a.crouch = p.crouch;
+      if (d > 45 && !G.guards.some(g => !g.dead && g.active && sees(g, a, 1) >= 0)) a.pos.set(tx, H(tx, tz), tz);
+      else if (d > .6) { const sp = d > 7 ? (p.riding ? Math.max(7.6, p.speed) : 7.4) : d > 3 ? (p.crouch ? 3 : 5.2) : (p.crouch ? 2.3 : Math.max(2, p.speed)); moveTo(a, tx, tz, sp, dt); a.running = sp > 6; }
+      else a.yaw = lerpAngle(a.yaw, p.yaw, dt * 3);
+      const gg = grad(a.pos.x, a.pos.z); a.climbing = a.speed > 0 && Math.hypot(gg.x, gg.z) > 1;
+    } else if (mode === 'assault' && a.rally) { moveTo(a, a.rally.x, a.rally.z, 5, dt); }
+    animateRig(r, { speed: a.speed, crouch: a.crouch, climb: a.climbing, attack: a.atk ? { kind: a.atk.kind, p: a.atk.t / a.atk.dur } : null, hit: a.hitT > 0 ? a.hitT / .3 : 0, guard: !!t && !a.atk && !cine, carry: r.shield ? null : 'spear' }, dt);
+    r.root.position.copy(a.pos); r.root.rotation.y = a.yaw;
+  }
+}
+
+export function updateActors(dt) {
+  updatePlayer(dt);
+  updateAllies(dt);
+  updateGuards(dt);
+  updateProjectiles(dt);
+  G.noises.length = 0;
+}
