@@ -114,12 +114,10 @@ body.cine .lb{height:9vh}
   <button class="tb big" id="b_atk">Strike</button>
   <button class="tb" id="b_blk">Shield</button>
   <button class="tb" id="b_roll">Roll</button>
-  <button class="tb" id="b_jump">Jump</button>
-  <button class="tb" id="b_sling">Sling<small>6</small></button>
+    <button class="tb" id="b_sling">Sling<small>6</small></button>
   <button class="tb use" id="b_use">Use</button>
   <button class="tb sm" id="b_crouch">Crouch</button>
-  <button class="tb sm" id="b_run">Run</button>
-  <button class="tb sm" id="b_squad">Squad<small>Follow</small></button>
+    <button class="tb sm" id="b_squad">Squad<small>Follow</small></button>
   <button class="tb sm" id="b_horse">Horse</button>
   <button class="tb sm" id="b_map">Map</button>
   <button class="tb sm" id="tPause" aria-label="Pause">II</button>
@@ -165,26 +163,28 @@ body.t-play .tb{display:grid}
 .tb.big{width:78px;height:78px;font-size:15px;background:rgba(150,40,20,.6);border-color:rgba(255,160,120,.7)}
 .tb.use{border-color:var(--saffron)}
 .tb.sm{width:48px;height:48px;font-size:11px}
-#b_atk{right:calc(18px + env(safe-area-inset-right));bottom:22px}
-#b_blk{right:calc(108px + env(safe-area-inset-right));bottom:16px}
-#b_roll{right:calc(24px + env(safe-area-inset-right));bottom:112px}
-#b_jump{right:calc(98px + env(safe-area-inset-right));bottom:86px}
-#b_sling{right:calc(178px + env(safe-area-inset-right));bottom:26px}
-#b_use{right:calc(172px + env(safe-area-inset-right));bottom:96px}
-#b_crouch{right:calc(26px + env(safe-area-inset-right));bottom:182px}
-#b_run{right:calc(86px + env(safe-area-inset-right));bottom:156px}
-#b_squad{right:calc(144px + env(safe-area-inset-right));bottom:160px}
-#b_horse{right:calc(200px + env(safe-area-inset-right));bottom:162px}
-#b_map{right:calc(56px + env(safe-area-inset-right));top:8px;bottom:auto;width:44px;height:40px;border-radius:10px}
-body.touch .bl{right:calc(108px + env(safe-area-inset-right))}
-#tPause{right:calc(10px + env(safe-area-inset-right));top:8px;bottom:auto;width:40px;height:40px}
+#b_atk{right:calc(22px + env(safe-area-inset-right));bottom:26px;width:84px!important;height:84px!important}
+#b_blk{right:calc(120px + env(safe-area-inset-right));bottom:18px;width:62px;height:62px}
+#b_roll{right:calc(30px + env(safe-area-inset-right));bottom:124px;width:58px;height:58px}
+#b_sling{right:calc(198px + env(safe-area-inset-right));bottom:30px;width:52px;height:52px}
+#b_use{right:calc(114px + env(safe-area-inset-right));bottom:106px;width:62px;height:62px;border-width:3px;box-shadow:0 0 18px rgba(255,138,30,.7);animation:usePulse 1.2s infinite}
+@keyframes usePulse{50%{box-shadow:0 0 6px rgba(255,138,30,.4)}}
+body.t-play:not(.t-use) #b_use{display:none}
+body.t-play.no-stones #b_sling{display:none}
+#b_crouch{left:calc(22px + env(safe-area-inset-left));bottom:196px}
+#tPause,#b_map,#b_squad,#b_horse{top:8px;bottom:auto;width:46px;height:40px;border-radius:10px;font-size:11px}
+#tPause{right:calc(8px + env(safe-area-inset-right))}
+#b_map{right:calc(60px + env(safe-area-inset-right))}
+#b_squad{right:calc(112px + env(safe-area-inset-right))}
+#b_horse{right:calc(164px + env(safe-area-inset-right))}
+#b_squad small{font-size:9px}
 body.touch .keys,body.touch #cross{display:none}
 body.touch .tl{left:calc(8px + env(safe-area-inset-left));top:8px;width:min(250px,36vw);gap:6px}
 body.touch .rank{padding:4px 10px 4px 8px;gap:8px}body.touch .rank b{font-size:15px}body.touch .rank small{font-size:11px}
 body.touch .flagicon{width:20px;height:24px}
 body.touch .objs{padding:6px 10px;font-size:12px}body.touch .objs .now{font-size:12.5px;margin:0;padding-left:7px}body.touch .objs .bonus{display:none}
 body.touch .compass{top:8px;width:min(280px,32vw);height:26px}body.touch .compass span{top:2px}
-body.touch .bl{left:auto;right:calc(108px + env(safe-area-inset-right));top:8px;bottom:auto;width:min(200px,26vw)}
+body.touch .bl{left:auto;right:calc(8px + env(safe-area-inset-right));top:56px;bottom:auto;width:min(210px,27vw)}
 body.touch .bars{padding:5px 9px}body.touch .lbl{font-size:11px}body.touch .bar{height:6px;margin:1px 0 3px}
 body.touch .squad{display:none!important}
 body.touch #alarm{top:40px;right:auto;left:50%;transform:translateX(-50%);font-size:13px;padding:4px 10px}
@@ -223,8 +223,8 @@ body.touch #bossBar{top:44px}
     <div class="ctl tc">
       <span><b>Left thumb</b>: drag anywhere on the left to move</span><span><b>Right thumb</b>: drag on the right to look around</span>
       <span><b>Strike</b>: tap again to combo</span><span><b>Shield</b>: hold. Tap just as a hit lands to <b>parry</b></span>
-      <span><b>Roll</b> dodges · <b>Jump</b></span><span><b>Sling</b>: throws where the dot points</span>
-      <span><b>Crouch</b> and <b>Run</b> switch on and off</span><span><b>Use</b>: talk, open, pick up, ride. <b>Squad</b>: follow or hold</span>
+      <span><b>Roll</b> dodges attacks</span><span><b>Sling</b>: throws where the dot points</span>
+      <span><b>Push the stick all the way</b> to run. <b>Crouch</b> button sits above it</span><span><b>Use</b> glows when there's something to do: talk, open, pick up, ride</span>
       <span><b>Horse</b> calls your horse · <b>Map</b> shows the land</span>
       <span>Tap the screen to skip a cutscene</span><span>Play with your phone sideways</span>
     </div>

@@ -745,7 +745,7 @@ function introCutscene() {
 export function updateMission(dt) {
   G.dt = dt;
   updateNpcs(dt);
-  if (G.mode !== 'play') { $('prompt').style.display = 'none'; return; }
+  if (G.mode !== 'play') { $('prompt').style.display = 'none'; G.promptOn = false; return; }
   promptText = null; promptProg = -1;
   const m = G.mission;
   if (m) {
@@ -786,6 +786,7 @@ export function updateMission(dt) {
   // squad orders
   if (G.pressed.KeyG && G.allies.some(a => a.squad && !a.dead)) { G.squadMode = G.squadMode === 'follow' ? 'hold' : 'follow'; toast(G.squadMode === 'hold' ? 'Squad: hold here and stay low' : 'Squad: follow me', 'good'); sfx.ui(); }
   // prompt ui
+  G.promptOn = !!promptText && !/^(Bhakri \(|Deal with|Defeat the guards)/.test(promptText);
   const pr = $('prompt');
   if (promptText) { pr.style.display = 'block'; $('promptText').textContent = G.touchMode ? promptText.replace('Hold E', 'Hold Use').replace('E · ', 'Use · ') : promptText; $('prog').style.display = promptProg >= 0 ? 'block' : 'none'; $('prog').firstElementChild.style.width = clamp(promptProg * 100, 0, 100) + '%'; }
   else pr.style.display = 'none';

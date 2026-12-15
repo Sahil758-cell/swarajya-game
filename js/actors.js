@@ -81,7 +81,7 @@ export function updatePlayer(dt) {
   const tm = live ? G.touchMove : null;
   if (tm && Math.hypot(tm.x, tm.y) > .2) { dx += r.x * tm.x - f.x * tm.y; dz += r.z * tm.x - f.z * tm.y; }
   const moving = dx !== 0 || dz !== 0; if (moving) { const l = Math.hypot(dx, dz); dx /= l; dz /= l; }
-  const runKey = k.ShiftLeft || k.ShiftRight;
+  const runKey = k.ShiftLeft || k.ShiftRight || (tm && !p.crouch && Math.hypot(tm.x, tm.y) > .92);
   if (pr.KeyH) callHorse();
   // ---- on horseback ----
   if (p.riding) {

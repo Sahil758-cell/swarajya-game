@@ -23,14 +23,12 @@ const BUTTONS = {
   atk: { down: () => { G.pressed.attack = true; } },
   blk: { down: () => { G.keys.KeyQ = true; }, up: () => { G.keys.KeyQ = false; } },
   roll: { down: () => { G.pressed.KeyF = true; } },
-  jump: { down: () => { G.pressed.Space = true; } },
   sling: { down: () => { G.pressed.KeyR = true; } },
   use: { down: () => { G.keys.KeyE = true; G.pressed.KeyE = true; }, up: () => { G.keys.KeyE = false; } },
   squad: { down: () => { G.pressed.KeyG = true; } },
   horse: { down: () => { G.pressed.KeyH = true; } },
   map: { down: () => { BUTTONS.map.cb && BUTTONS.map.cb(); } },
   crouch: { down: () => { if (G.mode === 'play' && G.player && !G.player.riding) G.player.crouch = !G.player.crouch; } },
-  run: { down: () => { G.keys.ShiftLeft = !G.keys.ShiftLeft; } },
 };
 
 export function initTouch(onPause, onMap) {
@@ -88,11 +86,12 @@ export function updateTouchUI() {
   if (!play) looks.clear();
   if (G.player) {
     $('b_crouch').classList.toggle('on', !!G.player.crouch);
-    $('b_run').classList.toggle('on', !!G.keys.ShiftLeft);
     $('b_squad').querySelector('small').textContent = G.squadMode === 'hold' ? 'Hold' : 'Follow';
     $('b_sling').querySelector('small').textContent = G.player.stones;
     $('b_horse').style.visibility = G.progress.horse ? 'visible' : 'hidden';
     $('b_squad').style.visibility = G.allies.some(a => a.squad) ? 'visible' : 'hidden';
   }
   b.classList.toggle('portrait', innerHeight > innerWidth);
+  b.classList.toggle('t-use', !!G.promptOn);
+  b.classList.toggle('no-stones', !G.player || G.player.stones <= 0);
 }

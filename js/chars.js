@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { PI, TAU, clamp, lerp } from './util.js';
 import { MAT, glowTex } from './world.js';
+import { G } from './state.js';
+const mat = c => (G.q && G.q.detail) ? new THREE.MeshStandardMaterial({ color: c, roughness: .82, metalness: 0 }) : new THREE.MeshLambertMaterial({ color: c });
 
 const cache = {};
-const lam = c => cache[c] || (cache[c] = new THREE.MeshLambertMaterial({ color: c }));
+const lam = c => cache[c] || (cache[c] = mat(c));
 const mesh = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = true; return o; };
 const grp = (x = 0, y = 0, z = 0) => { const o = new THREE.Group(); o.position.set(x, y, z); return o; };
 
@@ -43,7 +45,7 @@ const gold = new THREE.MeshLambertMaterial({ color: 0xd4a02a, emissive: 0x1a1000
 // o: { cloth, pants, pagadi, sash, skin, weapon: 'talwar'|'spear', shield, torch, beard, scale }
 export function makeRig(o) {
   const skin = lam(o.skin ?? 0x8a5a3c);
-  const cloth = new THREE.MeshLambertMaterial({ color: o.cloth });
+  const cloth = mat(o.cloth);
   const pants = lam(o.pants), pag = lam(o.pagadi), sash = lam(o.sash), dark = lam(0x161210);
   const root = grp();
   const hips = grp(0, .97, 0); root.add(hips);
@@ -202,7 +204,7 @@ export const LOOKS = {
 
 // ---------- horse ----------
 export function makeHorse(coat = 0x5a3a22) {
-  const m = new THREE.MeshLambertMaterial({ color: coat }), dark = lam(0x1a120c), cloth = lam(0xff8a1e), goldM = gold;
+  const m = mat(coat), dark = lam(0x1a120c), cloth = lam(0xff8a1e), goldM = gold;
   const root = grp(), body = grp(0, 1.32, 0); root.add(body);
   const torso = mesh(new THREE.CylinderGeometry(.36, .4, 1.6, 10), m); torso.rotation.x = PI / 2; body.add(torso);
   body.add(mesh(new THREE.SphereGeometry(.38, 10, 8), m, 0, 0, .78), mesh(new THREE.SphereGeometry(.4, 10, 8), m, 0, .02, -.78));

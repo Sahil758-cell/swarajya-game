@@ -271,7 +271,7 @@ function grass(scene) {
       float sw = sin(uTime*1.6 + ip.x*.31 + ip.z*.23) * .16 * position.y + sin(uTime*3.1 + ip.x) * .03 * position.y;
       transformed.x += sw; transformed.z += sw*.5;`);
   };
-  const N = G.touchMode ? 3500 : 9000;
+  const N = G.q.grass;
   const im = new THREE.InstancedMesh(g, mat, N); im.frustumCulled = false; im.receiveShadow = true;
   scene.add(im); G.world.grass = { im, N, cx: 1e9, cz: 1e9 };
 }
@@ -304,9 +304,9 @@ function avoidZone(x, z, pad = 0) {
   return false;
 }
 function vegetation(scene) {
-  const r = rng(12345), mobile = G.touchMode;
+  const r = rng(12345), mobile = !G.q.detail;
   const T = [], B = [];
-  const step = mobile ? 11 : 8.5;
+  const step = G.q.treeStep;
   for (let gz = -HALF + 10; gz < HALF - 10; gz += step) for (let gx = -HALF + 10; gx < HALF - 10; gx += step) {
     const x = gx + (r() - .5) * step, z = gz + (r() - .5) * step;
     let dens = fbm(x * .02 + 5, z * .02) + (fbm(x * .004 - 3, z * .004) - .5) * .4;
@@ -392,7 +392,7 @@ export function torch(x, z, hy, { light = false, wall = false, reach = 13, big =
   G.torches.push(t); G.tgrid.add(t); return t;
 }
 function lightPool(scene) {
-  const n = G.touchMode ? 5 : 9; G.world.lights = [];
+  const n = G.q.lights; G.world.lights = [];
   for (let i = 0; i < n; i++) { const L = new THREE.PointLight(0xff9440, 0, 24, 2); scene.add(L); G.world.lights.push(L); }
 }
 function assignLights(focus) {
@@ -671,8 +671,8 @@ export function buildWorld(progress) {
   makeMats();
   sc.add(new THREE.HemisphereLight(0x6a80cc, 0x1c1610, .8));
   const moon = new THREE.DirectionalLight(0xbccbff, 1.2);
-  moon.castShadow = true; const sm = G.touchMode ? 1024 : 2048; moon.shadow.mapSize.set(sm, sm);
-  Object.assign(moon.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 330 });
+  moon.castShadow = G.q.shadow > 0; const sm = G.q.shadow || 512; moon.shadow.mapSize.set(sm, sm);
+  const se = G.q.shadow >= 4096 ? 70 : 45; Object.assign(moon.shadow.camera, { left: -se, right: se, top: se, bottom: -se, near: 1, far: 330 });
   moon.shadow.bias = -.0005; moon.shadow.normalBias = .04;
   sc.add(moon, moon.target); G.world.moonLight = moon;
   sky(sc); progress && progress('Laying the Sahyadri');

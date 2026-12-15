@@ -15,24 +15,44 @@ import { toggleMap, initMap, mapOpen } from './map.js';
 
 const $ = id => document.getElementById(id);
 G.touchMode = TOUCH;
+// ---------- graphics quality ----------
+function gpuName() {
+  try { const c = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl'); const e = c.getExtension('WEBGL_debug_renderer_info'); return e ? c.getParameter(e.UNMASKED_RENDERER_WEBGL) : ''; } catch (e) { return ''; }
+}
+function autoQuality() {
+  if (!TOUCH) return 'high';
+  const g = gpuName(), mem = navigator.deviceMemory || 4, cores = navigator.hardwareConcurrency || 4;
+  const strongGpu = /Adreno \(TM\) (7[3-9]\d|8\d\d)|Adreno.*(73|74|75|8\d)0|Immortalis|Mali-G7[1-9]|Mali-G[89]\d|Apple GPU|Xclipse 9/i.test(g);
+  return strongGpu || (mem >= 8 && cores >= 8) ? 'high' : 'low';
+}
+const PRESETS = {
+  low: { name: 'Fast', pr: 1, shadow: 0, grass: 3500, far: 420, fog: .0078, detail: false, treeStep: 11, bloom: false, msaa: 0, grid: 2.5, lights: 5 },
+  high: { name: 'Best', pr: TOUCH ? 1.75 : 1.5, shadow: 2048, grass: 9000, far: 600, fog: .006, detail: true, treeStep: 8.5, bloom: true, msaa: 4, grid: 2, lights: 9 },
+  ultra: { name: 'Ultra', pr: TOUCH ? 2.25 : 2, shadow: 4096, grass: 14000, far: 800, fog: .0047, detail: true, treeStep: 7.2, bloom: true, msaa: 4, grid: 2, lights: 12 },
+};
+let qName = null;
+try { qName = localStorage.getItem('swarajya-quality'); } catch (e) { }
+if (!PRESETS[qName]) qName = autoQuality();
+const Q = G.q = PRESETS[qName];
 const loading = t => { const l = $('loading'); if (l) l.textContent = t; };
 
 // ---------- renderer ----------
-const renderer = new THREE.WebGLRenderer({ antialias: !TOUCH, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, TOUCH ? 1.25 : 1.5));
+const renderer = new THREE.WebGLRenderer({ antialias: Q.msaa > 0, powerPreference: 'high-performance' });
+let prNow = Math.min(devicePixelRatio, Q.pr);
+renderer.setPixelRatio(prNow);
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = Q.shadow > 0; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.2;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-const FAR = TOUCH ? 420 : 640;
-scene.fog = new THREE.FogExp2(0x101a3c, TOUCH ? .0078 : .0058);
+const FAR = Q.far;
+scene.fog = new THREE.FogExp2(0x101a3c, Q.fog);
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, .1, FAR);
 camera.position.set(90, 70, 90); camera.lookAt(0, 40, 0);
 Object.assign(G, { scene, camera, renderer });
 G.hooks.playerDied = onPlayerDied;
 G.hooks.alarm = onAlarm;
-let composer = null, low = TOUCH, ready = false;
+let composer = null, ready = false;
 
 // ---------- input ----------
 const cvs = renderer.domElement;
@@ -76,15 +96,13 @@ function togglePause(force) {
   if (!G.paused) { tryLock(); last = performance.now(); }
 }
 $('resumeBtn').onclick = () => togglePause(false);
-try { const s = localStorage.getItem('swarajya-gfx'); if (s) low = s === 'low'; } catch (e) { }
-function applyGfx() {
-  renderer.setPixelRatio(low ? 1 : Math.min(devicePixelRatio, TOUCH ? 1.25 : 1.5));
-  renderer.shadowMap.enabled = !low;
-  scene.traverse(o => { if (o.material) o.material.needsUpdate = true; });
-  $('gfxBtn').textContent = 'Graphics: ' + (low ? 'Fast' : 'Best');
-  try { localStorage.setItem('swarajya-gfx', low ? 'low' : 'high'); } catch (e) { }
-}
-$('gfxBtn').onclick = () => { low = !low; applyGfx(); };
+function applyGfx() { $('gfxBtn').textContent = 'Graphics: ' + Q.name + ' (tap to change)'; }
+$('gfxBtn').onclick = () => {
+  const order = ['low', 'high', 'ultra'], next = order[(order.indexOf(qName) + 1) % 3];
+  try { localStorage.setItem('swarajya-quality', next); saveProgress(); } catch (e) { }
+  $('gfxBtn').textContent = 'Switching to ' + PRESETS[next].name + '…';
+  setTimeout(() => location.reload(), 300);
+};
 $('soundBtn').onclick = () => { setMuted(!A.muted); $('soundBtn').textContent = 'Sound: ' + (A.muted ? 'Off' : 'On'); };
 $('cpBtn').onclick = () => { togglePause(false); retryCheckpoint(); };
 $('leaveBtn').onclick = () => { togglePause(false); abandonMission(); };
@@ -206,13 +224,18 @@ function updateHUD() {
 }
 
 // ---------- loop ----------
-let last = performance.now();
+let last = performance.now(), fpsAcc = 0, fpsN = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const real = Math.min(.05, (now - last) / 1000); last = now;
   if (!ready) return;
   tick(real);
-  if (composer && !low) composer.render(); else renderer.render(scene, camera);
+  if (composer && Q.bloom) composer.render(); else renderer.render(scene, camera);
+  // keep the game smooth: lower the resolution a little if the phone struggles
+  fpsAcc += real; fpsN++;
+  if (fpsAcc > 3) { const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
+    if (G.mode === 'play' && fps < 27 && prNow > 1) { prNow = Math.max(1, prNow - .25); renderer.setPixelRatio(prNow); if (composer) composer.setPixelRatio(prNow); }
+  }
 }
 function tick(real) {
   G.clock += real;
@@ -251,16 +274,17 @@ requestAnimationFrame(frame);
 // ---------- load ----------
 (async () => {
   loading('Shaping the Sahyadri… 0%');
-  await buildHeightGrid(TOUCH ? 2.5 : 2, f => loading(`Shaping the Sahyadri… ${Math.round(f * 100)}%`));
+  await buildHeightGrid(Q.grid, f => loading(`Shaping the Sahyadri… ${Math.round(f * 100)}%`));
   loading('Building forts and villages…');
   await new Promise(r => setTimeout(r, 30));
   buildWorld();
   G.world.sky.scale.setScalar(FAR * .9 / 1400); G.world.stars.scale.setScalar(FAR * .85 / 1300);
   G.world.moon.scale.multiplyScalar(FAR * .8 / 800); G.world.moonDisc.scale.multiplyScalar(FAR * .8 / 800);
   try {
-    composer = new EffectComposer(renderer);
+    const rt = new THREE.WebGLRenderTarget(innerWidth * prNow, innerHeight * prNow, { type: THREE.HalfFloatType, samples: Q.msaa });
+    composer = new EffectComposer(renderer, rt); composer.setPixelRatio(prNow);
     composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .55, .5, .82));
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), qName === 'ultra' ? .65 : .55, .5, .82));
     composer.addPass(new OutputPass());
   } catch (e) { composer = null; }
   applyGfx();
