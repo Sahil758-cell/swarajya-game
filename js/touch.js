@@ -23,7 +23,7 @@ const BUTTONS = {
   atk: { down: () => { G.pressed.attack = true; } },
   blk: { down: () => { G.keys.KeyQ = true; }, up: () => { G.keys.KeyQ = false; } },
   roll: { down: () => { G.pressed.KeyF = true; } },
-  sling: { down: () => { G.pressed.KeyR = true; } },
+  weapon: { down: () => { G.pressed.KeyB = true; } },
   use: { down: () => { G.keys.KeyE = true; G.pressed.KeyE = true; }, up: () => { G.keys.KeyE = false; } },
   squad: { down: () => { G.pressed.KeyG = true; } },
   horse: { down: () => { G.pressed.KeyH = true; } },
@@ -50,8 +50,9 @@ export function initTouch(onPause, onMap) {
     if (stick && e.pointerId === stick.id) { setStick(e.clientX, e.clientY); return; }
     const l = looks.get(e.pointerId);
     if (l) {
-      G.cam.yaw -= (e.clientX - l.x) * .0065;
-      G.cam.pitch = Math.max(-.35, Math.min(1.2, G.cam.pitch + (e.clientY - l.y) * .005));
+      const k = G.player && G.player.aiming ? .4 : 1;
+      G.cam.yaw -= (e.clientX - l.x) * .0065 * k;
+      G.cam.pitch = Math.max(-.35, Math.min(1.2, G.cam.pitch + (e.clientY - l.y) * .005 * k));
       l.x = e.clientX; l.y = e.clientY;
     }
   });
@@ -87,7 +88,11 @@ export function updateTouchUI() {
   if (G.player) {
     $('b_crouch').classList.toggle('on', !!G.player.crouch);
     $('b_squad').querySelector('small').textContent = G.squadMode === 'hold' ? 'Hold' : 'Follow';
-    $('b_sling').querySelector('small').textContent = G.player.stones;
+    const pl = G.player, w = pl.weapon;
+    $('b_weapon').firstChild.nodeValue = w === 'bow' ? 'Bow' : w === 'sling' ? 'Sling' : 'Sword';
+    $('b_weapon').querySelector('small').textContent = w === 'bow' ? pl.arrows : w === 'sling' ? pl.stones : 'switch';
+    $('b_blk').textContent = w === 'sword' ? 'Shield' : 'Aim';
+    $('b_atk').textContent = w === 'bow' ? 'Shoot' : w === 'sling' ? 'Throw' : 'Strike';
     $('b_horse').style.visibility = G.progress.horse ? 'visible' : 'hidden';
     $('b_squad').style.visibility = G.allies.some(a => a.squad) ? 'visible' : 'hidden';
   }

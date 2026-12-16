@@ -155,6 +155,8 @@ export function animateRig(r, st, dt) {
   if (st.block) { lsx = -1.35; lsz = .55; lex = 1.35; }
   if (st.climb) { lsx = -2.7 + Math.sin(ph) * .45; rsx = -2.7 - Math.sin(ph) * .45; lex = .3; rex = .3; lsz = -.1; rsz = .1; }
   if (st.torch && !st.block) { lsx = -.95; lex = 1.15; }
+  if (st.aim) { lsx = -1.55; lsz = .05; lex = 0; rsx = -1.5; rsz = -.2; rex = 2.3; spY = .35; }
+  if (st.throwAim) { rsx = -2.6; rex = .6; lsx = -1.2; lex = .2; }
   const a = st.attack;
   if (a) {
     const p = a.p, w = .32; // windup fraction

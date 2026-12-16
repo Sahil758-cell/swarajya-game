@@ -105,6 +105,7 @@ function makePickups() {
   const add = (kind, x, z) => {
     const m = new THREE.Group(), y = H(x, z);
     if (kind === 'food') { const b = new THREE.Mesh(new THREE.SphereGeometry(.22, 8, 6), bundleMat); b.scale.y = .6; m.add(b); const k = new THREE.Mesh(new THREE.ConeGeometry(.08, .16, 5), new THREE.MeshLambertMaterial({ color: 0xff8a1e })); k.position.y = .14; m.add(k); }
+    else if (kind === 'arrows') { for (let i = 0; i < 7; i++) { const s = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, .8, 4), bundleMat); s.rotation.z = PI / 2 + (i - 3) * .04; s.position.set(0, .05 + (i % 2) * .03, (i - 3) * .025); m.add(s); } const tie = new THREE.Mesh(new THREE.TorusGeometry(.06, .015, 4, 8), new THREE.MeshLambertMaterial({ color: 0xff8a1e })); tie.rotation.y = PI / 2; tie.position.y = .06; m.add(tie); }
     else for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(new THREE.DodecahedronGeometry(.08), stoneMat); s.position.set((i % 3 - 1) * .12, .06 + (i > 2 ? .1 : 0), (i % 2) * .1); m.add(s); }
     m.position.set(x, y + .12, z); G.scene.add(m);
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: MAT.glow, color: kind === 'food' ? 0xffd27a : 0xbfd4ff, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .35, transparent: true }));
@@ -112,9 +113,10 @@ function makePickups() {
     pickups.push({ kind, x, z, m, taken: false });
   };
   const h = SITES.hub;
-  add('food', h.x + 6, h.z + 4); add('stones', h.x + 2, h.z + 6);
+  add('food', h.x + 6, h.z + 4); add('stones', h.x + 2, h.z + 6); add('arrows', h.x - 2, h.z + 6); add('arrows', h.x + 10, h.z + 8);
+  add('arrows', -2, 46); add('arrows', 3, -44); add('arrows', 270, 102); add('arrows', -306, -244); add('arrows', 186, 374); add('arrows', -406, 198); add('arrows', 64, -380); add('arrows', -130, -268);
   add('food', -6.5, -22.5); add('food', 11.5, 12.2); add('food', 2.6, 74); add('food', -3, 40.5); add('stones', -4, -46); add('stones', 6, 18);
-  for (const o of OUTPOSTS) add('food', o.x - 1, o.z + 4.5);
+  for (const o of OUTPOSTS) { add('food', o.x - 1, o.z + 4.5); add('arrows', o.x + 1.5, o.z + 13); }
   const K = KHIND; add('food', lerp(K.ax, K.bx, .86), K.az + 2); add('food', lerp(K.ax, K.bx, .9), K.az - 2); add('stones', lerp(K.ax, K.bx, .88), K.az + 1);
   add('stones', 205, 382); add('food', 198, 385);
   add('food', -400, 190); add('food', 70, -378); add('food', 75, -380); add('food', -150 + Math.sin(.427) * 26, -330 + Math.cos(.427) * 26);
@@ -128,6 +130,9 @@ function updatePickups(dt) {
       if (k.kind === 'food') {
         prompt(p.hp >= 100 ? 'Bhakri (you are at full health)' : 'E · Eat bhakri (+35 health)');
         if (G.pressed.KeyE && p.hp < 100) { p.hp = Math.min(100, p.hp + 35); k.taken = true; k.m.visible = false; sfx.eat(); toast('+35 health', 'good'); k.respawn = 120; }
+      } else if (k.kind === 'arrows') {
+        prompt('E · Pick up arrows');
+        if (G.pressed.KeyE) { p.arrows = Math.min(24, p.arrows + 8); k.taken = true; k.m.visible = false; sfx.ui(); toast('Arrows: ' + p.arrows, 'good'); k.respawn = 120; }
       } else {
         prompt('E · Pick up sling stones');
         if (G.pressed.KeyE) { p.stones = Math.min(10, p.stones + 4); k.taken = true; k.m.visible = false; sfx.ui(); toast('Sling stones: ' + p.stones, 'good'); k.respawn = 120; }
@@ -775,7 +780,7 @@ export function updateMission(dt) {
     }
     // rest at home
     const home = { x: SITES.hub.x - 14, z: SITES.hub.z - 7.6 };
-    if (tapUse(home.x, home.z, 2.2, 'Rest at home (full health, save)')) { P().hp = 100; P().stones = Math.max(P().stones, 6); saveProgress(); sfx.checkpoint(); toast('Rested. Progress saved.', 'good'); }
+    if (tapUse(home.x, home.z, 2.2, 'Rest at home (full health, save)')) { P().hp = 100; P().stones = Math.max(P().stones, 6); P().arrows = Math.max(P().arrows, 12); saveProgress(); sfx.checkpoint(); toast('Rested. Progress saved.', 'good'); }
     updateOutposts();
   }
   // horse

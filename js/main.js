@@ -79,7 +79,8 @@ cvs.addEventListener('mousedown', e => {
 addEventListener('mouseup', e => { if (e.button === 2) G.mouse.r = false; });
 addEventListener('mousemove', e => {
   if (G.paused || !(G.mode === 'play' || G.mode === 'dead')) return;
-  if (G.locked || lockFailed || e.buttons) { G.cam.yaw -= e.movementX * .0025; G.cam.pitch = clamp(G.cam.pitch + e.movementY * .0021, -.35, 1.2); }
+  const k = G.player && G.player.aiming ? .5 : 1;
+  if (G.locked || lockFailed || e.buttons) { G.cam.yaw -= e.movementX * .0025 * k; G.cam.pitch = clamp(G.cam.pitch + e.movementY * .0021 * k, -.35, 1.2); }
 });
 let lockFailed = false;
 document.addEventListener('pointerlockerror', () => { lockFailed = true; });
@@ -142,9 +143,10 @@ function inBox(x, z, y) {
 }
 function followCamera(dt) {
   const p = G.player, c = G.cam, riding = p.riding;
-  const target = camLook.set(p.pos.x, p.pos.y + (riding ? 2.6 : p.crouch ? 1.15 : 1.55), p.pos.z);
-  const want = riding ? 8.5 : p.crouch ? 5 : c.dist;
-  const sx = -Math.cos(c.yaw) * .55, sz = Math.sin(c.yaw) * .55;
+  const aim = p.aiming;
+  const target = camLook.set(p.pos.x, p.pos.y + (riding ? 2.6 : aim ? 1.65 : p.crouch ? 1.15 : 1.55), p.pos.z);
+  const want = riding ? 8.5 : aim ? 2.4 : p.crouch ? 5 : c.dist;
+  const sh = aim ? .85 : .55, sx = -Math.cos(c.yaw) * sh, sz = Math.sin(c.yaw) * sh;
   let d = want, x, y, z;
   for (; d > 1.2; d -= .3) {
     x = target.x + sx - Math.sin(c.yaw) * Math.cos(c.pitch) * d;
@@ -157,7 +159,7 @@ function followCamera(dt) {
   if (c.shake > 0) { camPos.x += (Math.random() - .5) * c.shake; camPos.y += (Math.random() - .5) * c.shake; c.shake = Math.max(0, c.shake - dt * 1.2); }
   camera.position.lerp(camPos, 1 - Math.exp(-22 * dt));
   camera.lookAt(target.x + sx, target.y, target.z + sz);
-  const fov = p.running ? (riding ? 72 : 68) : 62;
+  const fov = aim ? 46 : p.running ? (riding ? 72 : 68) : 62;
   camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-4 * dt)); camera.updateProjectionMatrix();
 }
 function menuCamera(t) {
@@ -173,7 +175,11 @@ function updateHUD() {
   const p = G.player;
   $('hp').firstElementChild.style.width = Math.max(0, p.hp) + '%'; $('hpn').textContent = Math.max(0, Math.round(p.hp));
   $('st').firstElementChild.style.width = p.st + '%'; $('stn').textContent = Math.round(p.st);
-  $('stones').textContent = p.stones;
+  $('weap').textContent = p.weapon === 'bow' ? `Bow · ${p.arrows} arrows` : p.weapon === 'sling' ? `Sling · ${p.stones} stones` : 'Sword';
+  const rt = $('reticle'), ai = p.aimInfo;
+  rt.style.display = p.aiming ? 'block' : 'none';
+  rt.className = p.aiming && ai && ai.guard ? (ai.guard.state !== 'chase' && ai.guard.detect < .75 && ai.guard.type !== 'boss' ? 'kill' : 'hit') : '';
+  $('reticleTxt').textContent = p.aiming && ai ? (ai.guard ? (rt.className === 'kill' ? 'Silent kill' : ai.head ? 'Head' : 'Body') + ' · ' + Math.round(ai.d - 2) + ' m' : p.weapon === 'sling' ? 'Throw here to distract' : '') : '';
   const L = lightAt(p.pos.x, p.pos.y + 1, p.pos.z), v = (.3 + .9 * L) * (p.crouch ? .55 : 1) * (p.running ? 1.35 : 1) * (p.riding ? 1.7 : 1);
   const vs = clamp((v - .2) / .9, 0, 1), vt = vs < .36 ? ['Hidden', '#8fd18a'] : vs < .68 ? ['Visible', '#ffc46b'] : ['Exposed', '#ff6a55'];
   $('vis').textContent = vt[0]; $('vis').style.color = vt[1];

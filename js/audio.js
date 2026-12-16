@@ -106,6 +106,7 @@ export const sfx = {
   spot: () => { tone(330, .1, 'square', .05); tone(495, .16, 'square', .05, .09); },
   huh: () => tone(260, .18, 'triangle', .05, 0, 1.4),
   sling: () => noise(.25, 700, .12, .6),
+  bow: () => { tone(180, .12, 'triangle', .12, 0, .6); noise(.12, 2600, .12, 2); },
   thud: () => { noise(.12, 200, .3); tone(70, .12, 'sine', .15); },
   creak: () => { for (let k = 0; k < 6; k++) tone(90 + Math.random() * 40, .3, 'sawtooth', .04, k * .25, 1.3); noise(1.8, 160, .15, .5); },
   win: () => { [392, 494, 587, 784, 988].forEach((f, i) => tone(f, .9, 'sawtooth', .07, i * .2)); [196, 294].forEach(f => tone(f, 2.5, 'triangle', .1, .9)); },

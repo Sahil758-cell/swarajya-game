@@ -23,8 +23,120 @@ export function removeEntity(e) { G.scene.remove(e.rig.root); }
 // ===================== PLAYER =====================
 export function createPlayer(x, z, yaw) {
   if (G.player) removeEntity(G.player);
-  G.player = base('player', LOOKS.player, x, z, { team: 0, st: 100, vy: 0, air: false, climbing: false, roll: null, combo: -1, comboT: 0, stones: 6, blockT: 0, wasBlock: false, slingCD: 0, stepT: 0, hurtT: 0, yaw, name: 'Raghoji', riding: false });
+  G.player = base('player', LOOKS.player, x, z, { team: 0, st: 100, vy: 0, air: false, climbing: false, roll: null, combo: -1, comboT: 0, stones: 6, blockT: 0, wasBlock: false, slingCD: 0, stepT: 0, hurtT: 0, yaw, name: 'Raghoji', riding: false, weapon: 'sword', arrows: 12, aiming: false, bowCD: 0, aimInfo: null });
+  addBow(G.player);
   return G.player;
+}
+
+// ===================== BOW =====================
+const bowMat = new THREE.MeshLambertMaterial({ color: 0xa8743a, emissive: 0x1a0c00 }), stringMat = new THREE.MeshBasicMaterial({ color: 0xd8d0c0 });
+function addBow(p) {
+  const g = new THREE.Group();
+  const arcG = new THREE.TorusGeometry(.5, .032, 6, 20, PI * .86).rotateZ(PI + PI * .07).rotateY(-PI / 2).translate(0, .5, 0);
+  g.add(new THREE.Mesh(arcG, bowMat));
+  const str = new THREE.Mesh(new THREE.CylinderGeometry(.005, .005, .96, 3).rotateX(PI / 2), stringMat); str.position.set(0, .62, 0); g.add(str);
+  g.rotation.x = .2; g.visible = false; p.rig.L.hand.add(g); p.bow = g;
+  const quiver = new THREE.Group();
+  const q = new THREE.Mesh(new THREE.CylinderGeometry(.07, .06, .6, 8), bowMat); quiver.add(q);
+  for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, .3, 3), new THREE.MeshLambertMaterial({ color: 0xd8c8a0 })); s.position.set((i % 3 - 1) * .03, .38, (i % 2 - .5) * .03); quiver.add(s); }
+  quiver.position.set(.13, .38, -.24); quiver.rotation.set(-.25, 0, -.35); p.rig.spine.add(quiver);
+}
+export const WEAPONS = ['sword', 'bow', 'sling'];
+function cycleWeapon() {
+  const p = G.player; p.weapon = WEAPONS[(WEAPONS.indexOf(p.weapon) + 1) % 3];
+  toast(p.weapon === 'bow' ? `Bow · ${p.arrows} arrows. Hold ${G.touchMode ? 'Aim' : 'right-click'} to aim` : p.weapon === 'sling' ? `Sling · ${p.stones} stones. Aim to throw a distraction` : 'Sword', 'good');
+  sfx.ui();
+}
+// what the centre of the screen points at
+const RD = new THREE.Vector3(), RO = new THREE.Vector3(), RQ = new THREE.Vector3();
+export function aimRay(maxD) {
+  const cam = G.camera; cam.getWorldDirection(RD); RO.copy(cam.position);
+  const skip = cam.position.distanceTo(G.player.pos) + .5;
+  let guard = null, head = false, lastS = skip;
+  for (let s = skip; s < maxD; s += s < 40 ? .4 : .8) {
+    RQ.copy(RO).addScaledVector(RD, s);
+    if (RQ.y < H(RQ.x, RQ.z)) return { point: RQ.clone(), guard: null, d: s };
+    if (s - lastS > 2.5) {
+      const ax = RO.x + RD.x * lastS, ay = RO.y + RD.y * lastS, az = RO.z + RD.z * lastS;
+      if (!los(ax, ay, az, RQ.x, RQ.y, RQ.z)) return { point: RQ.clone(), guard: null, d: s, blocked: true };
+      lastS = s;
+    }
+    for (const g of G.guards) {
+      if (g.dead || !g.active) continue;
+      const dx = RQ.x - g.pos.x, dz = RQ.z - g.pos.z;
+      if (dx * dx + dz * dz < .16 && RQ.y > g.pos.y + .1 && RQ.y < g.pos.y + 2.05) {
+        const ax = RO.x + RD.x * lastS, ay = RO.y + RD.y * lastS, az = RO.z + RD.z * lastS;
+        if (!los(ax, ay, az, RQ.x - RD.x * .5, RQ.y - RD.y * .5, RQ.z - RD.z * .5)) return { point: RQ.clone(), guard: null, d: s, blocked: true };
+        guard = g; head = RQ.y > g.pos.y + 1.55; return { point: RQ.clone(), guard, head, d: s };
+      }
+    }
+  }
+  return { point: RO.clone().addScaledVector(RD, maxD), guard: null, d: maxD };
+}
+const arrowGeo = (() => { const g = new THREE.CylinderGeometry(.012, .012, .85, 4).rotateX(PI / 2); return g; })();
+const tipGeo = new THREE.ConeGeometry(.03, .1, 4).rotateX(PI / 2).translate(0, 0, .47), fletchGeo = new THREE.BoxGeometry(.06, .005, .12).translate(0, 0, -.38);
+const arrowMat = new THREE.MeshLambertMaterial({ color: 0xc8b48a }), tipMat = new THREE.MeshLambertMaterial({ color: 0x9aa0a8 }), fletchMat = new THREE.MeshLambertMaterial({ color: 0xff8a1e });
+G.arrows = [];
+function shootArrow() {
+  const p = G.player;
+  if (p.arrows <= 0) { toast('No arrows left. Find a bundle or rest at home'); return; }
+  if (p.bowCD > 0 || p.roll) return;
+  p.bowCD = .7; p.arrows--; G.stats.arrows = (G.stats.arrows || 0) + 1;
+  const info = aimRay(140), aim = info.point;
+  if (info.guard) { aim.x = info.guard.pos.x; aim.z = info.guard.pos.z; } // aim at the body's centre line
+  const cam = G.camera, cd = new THREE.Vector3(); cam.getWorldDirection(cd);
+  const start = cam.position.clone().addScaledVector(cd, cam.position.distanceTo(p.pos) + .3);
+  if (start.y < H(start.x, start.z) + .8) start.y = H(start.x, start.z) + .8;
+  const f = new THREE.Vector3(aim.x - start.x, 0, aim.z - start.z).normalize();
+  const dist = start.distanceTo(aim), T = Math.max(.05, dist / 70), g = 3;
+  const vel = new THREE.Vector3((aim.x - start.x) / T, (aim.y - start.y) / T + .5 * g * T, (aim.z - start.z) / T);
+  const m = new THREE.Group(); m.add(new THREE.Mesh(arrowGeo, arrowMat), new THREE.Mesh(tipGeo, tipMat), new THREE.Mesh(fletchGeo, fletchMat));
+  m.position.copy(start); G.scene.add(m);
+  G.arrows.push({ m, vel, t: 0, stuck: 0 });
+  if (!p.riding) p.yaw = Math.atan2(f.x, f.z);
+  sfx.bow();
+}
+const AP = new THREE.Vector3();
+function updateArrows(dt) {
+  for (let i = G.arrows.length - 1; i >= 0; i--) {
+    const a = G.arrows[i];
+    if (a.stuck) { a.stuck -= dt; if (a.stuck <= 0) { G.scene.remove(a.m); G.arrows.splice(i, 1); } continue; }
+    a.t += dt;
+    const px = a.m.position.x, py = a.m.position.y, pz = a.m.position.z;
+    a.vel.y -= 3 * dt; a.m.position.addScaledVector(a.vel, dt);
+    const q = a.m.position;
+    AP.copy(q).add(a.vel); a.m.lookAt(AP);
+    // did it hit someone?
+    let hit = null, head = false;
+    const sx = q.x - px, sz = q.z - pz, L2 = sx * sx + sz * sz || 1e-6;
+    for (const g of G.guards) {
+      if (g.dead || !g.active) continue;
+      if (Math.abs(g.pos.x - q.x) > 6 || Math.abs(g.pos.z - q.z) > 6) continue;
+      const t = clamp(((g.pos.x - px) * sx + (g.pos.z - pz) * sz) / L2, 0, 1);
+      const hx = px + sx * t - g.pos.x, hz = pz + sz * t - g.pos.z, hy = py + (q.y - py) * t;
+      if (hx * hx + hz * hz < .2 && hy > g.pos.y + .1 && hy < g.pos.y + 2.05) { hit = g; head = hy > g.pos.y + 1.55; break; }
+    }
+    if (hit) { arrowHit(hit, head); G.scene.remove(a.m); G.arrows.splice(i, 1); continue; }
+    if (q.y < H(q.x, q.z) || !los(px, py, pz, q.x, q.y, q.z) || a.t > 4) {
+      G.lastArrowStop = [Math.round(q.x), +q.y.toFixed(1), Math.round(q.z), q.y < H(q.x, q.z) ? 'ground' : a.t > 4 ? 'time' : 'blocked'];
+      a.stuck = 15; sfx.thud(); G.noises.push({ x: q.x, z: q.z, r: 4, by: null, soft: true });
+    }
+  }
+}
+function arrowHit(g, head) {
+  const p = G.player;
+  const unaware = g.state !== 'chase' && g.detect < .75 && g.type !== 'boss';
+  if (unaware) { kill(g, 'silent'); if (head) addIzzat(20, 'Headshot'); return; }
+  const dmg = head ? (g.type === 'boss' ? 4 : 99) : 2;
+  g.hp -= dmg; g.hitT = .3; sfx.hit();
+  alertGuard(g, p);
+  if (g.hp <= 0) { kill(g, 'fight'); if (head) addIzzat(20, 'Headshot'); }
+}
+let ring = null;
+function aimRing(pt) {
+  if (!ring) { ring = new THREE.Mesh(new THREE.RingGeometry(.55, .8, 24).rotateX(-PI / 2), new THREE.MeshBasicMaterial({ color: 0xffc46b, transparent: true, opacity: .8, depthWrite: false, fog: false })); G.scene.add(ring); }
+  if (!pt) { ring.visible = false; return; }
+  ring.visible = true; ring.position.set(pt.x, H(pt.x, pt.z) + .08, pt.z); ring.scale.setScalar(1 + Math.sin(performance.now() / 150) * .08);
 }
 
 // ===================== HORSE =====================
@@ -86,8 +198,10 @@ export function updatePlayer(dt) {
   // ---- on horseback ----
   if (p.riding) {
     updateHorse(dt, dx, dz, moving, runKey);
-    p.block = false; p.climbing = false; p.air = false;
-    if (pr.attack) startPlayerAttack();
+    p.block = false; p.climbing = false; p.air = false; p.aiming = false; aimRing(null);
+    if (pr.KeyB) cycleWeapon();
+    if (p.bowCD > 0) p.bowCD -= dt;
+    if (pr.attack) { if (p.weapon === 'bow') shootArrow(); else startPlayerAttack(); }
     tickAttack(dt);
     p.st = Math.min(100, p.st + 10 * dt);
     if (p.slingCD > 0) p.slingCD -= dt;
@@ -97,7 +211,13 @@ export function updatePlayer(dt) {
     return;
   }
   updateHorse(dt, 0, 0, false, false);
-  const wantBlock = ((live && G.mouse.r) || k.KeyQ) && !p.roll && !p.atk;
+  if (pr.KeyB) cycleWeapon();
+  const ranged = p.weapon !== 'sword', holdR = (live && G.mouse.r) || k.KeyQ;
+  p.aiming = ranged && holdR && !p.roll && !p.climbing;
+  p.aimInfo = p.aiming ? aimRay(p.weapon === 'bow' ? 140 : 40) : null;
+  aimRing(p.weapon === 'sling' && p.aiming ? p.aimInfo.point : null);
+  if (p.bowCD > 0) p.bowCD -= dt;
+  const wantBlock = !ranged && holdR && !p.roll && !p.atk;
   if (wantBlock && !p.wasBlock) p.blockT = 0; else p.blockT += dt;
   p.wasBlock = wantBlock; p.block = wantBlock && p.st > 0;
   if (pr.KeyF && !p.roll && !p.air && p.st >= 18 && !p.climbing) {
@@ -111,6 +231,7 @@ export function updatePlayer(dt) {
   if (moving && uphill > .95 && !p.air) { p.climbing = true; speed = 2.1; drain = 12; if (p.st <= 0) speed = 0; }
   else if (moving && runKey && !p.crouch && p.st > 0 && !p.block) { speed = 7.6; drain = 13; p.running = true; }
   if (p.block) speed = Math.min(speed, 2);
+  if (p.aiming) { speed = Math.min(speed, 2.2); p.running = false; }
   if (p.atk) speed *= .35;
   if (onSteep && !p.climbing) drain = Math.max(drain, moving && uphill < -.5 ? 0 : 4);
   if (drain > 0) p.st = Math.max(0, p.st - drain * dt);
@@ -125,7 +246,8 @@ export function updatePlayer(dt) {
     pos.x += dx * speed * dt; pos.z += dz * speed * dt;
     if (!p.atk && !p.block) p.yaw = lerpAngle(p.yaw, Math.atan2(dx, dz), 1 - Math.exp(-12 * dt));
   }
-  if (p.block || p.atk) {
+  if (p.aiming) p.yaw = lerpAngle(p.yaw, cy, 1 - Math.exp(-20 * dt));
+  else if (p.block || p.atk) {
     const t = nearestEnemy(p, 4);
     const want = t ? Math.atan2(t.pos.x - pos.x, t.pos.z - pos.z) : cy;
     p.yaw = lerpAngle(p.yaw, want, 1 - Math.exp(-14 * dt));
@@ -142,12 +264,13 @@ export function updatePlayer(dt) {
   p.speed = p.roll ? 0 : (moving ? speed : 0);
   p.stepT -= dt * (p.speed > 0 ? p.speed / 2.2 : 0);
   if (p.stepT <= 0 && p.speed > 0 && !p.air) { p.stepT = 1; sfx.step(p.running); if (p.running) G.noises.push({ x: pos.x, z: pos.z, r: 7, by: p, soft: true }); }
-  if (pr.attack) startPlayerAttack();
+  if (pr.attack) { if (p.weapon === 'bow') shootArrow(); else if (p.weapon === 'sling') throwStone(); else startPlayerAttack(); }
   tickAttack(dt);
   if (p.hurtT > 0) p.hurtT -= dt;
   if (p.slingCD > 0) p.slingCD -= dt;
   if (pr.KeyR) throwStone();
-  animateRig(p.rig, { speed: p.speed, crouch: p.crouch, climb: p.climbing, air: p.air, block: p.block, attack: p.atk ? { kind: p.atk.kind, p: p.atk.t / p.atk.dur } : null, roll: p.roll ? p.roll.t / .55 : 0, hit: p.hurtT > 0 ? p.hurtT / .3 : 0 }, dt);
+  p.rig.weapon.visible = p.rig.shield.visible = p.weapon === 'sword'; p.bow.visible = p.weapon === 'bow';
+  animateRig(p.rig, { aim: p.aiming && p.weapon === 'bow', throwAim: p.aiming && p.weapon === 'sling', speed: p.speed, crouch: p.crouch, climb: p.climbing, air: p.air, block: p.block, attack: p.atk ? { kind: p.atk.kind, p: p.atk.t / p.atk.dur } : null, roll: p.roll ? p.roll.t / .55 : 0, hit: p.hurtT > 0 ? p.hurtT / .3 : 0 }, dt);
   p.rig.root.position.copy(pos); p.rig.root.rotation.y = p.yaw;
 }
 function tickAttack(dt) {
@@ -267,9 +390,7 @@ function throwStone() {
   p.slingCD = 1.2; p.stones--; G.stats.stones++;
   const cam = G.camera, dir = new THREE.Vector3(); cam.getWorldDirection(dir);
   const start = p.pos.clone(); start.y += 1.7;
-  let aim = null; const o = cam.position.clone();
-  for (let s = 2; s < 34; s += .5) { V1.copy(o).addScaledVector(dir, s); if (V1.y < H(V1.x, V1.z) || s > 33) { aim = V1.clone(); break; } }
-  if (!aim) aim = o.clone().addScaledVector(dir, 32);
+  const aim = aimRay(40).point;
   const dist = flatDist(aim, start), T = clamp(dist / 20, .25, 1.6);
   const vel = new THREE.Vector3((aim.x - start.x) / T, (aim.y - start.y + .5 * 14 * T * T) / T, (aim.z - start.z) / T);
   const m = new THREE.Mesh(stoneGeo, stoneMat); m.position.copy(start); G.scene.add(m);
@@ -289,7 +410,7 @@ function updateProjectiles(dt) {
         g.stun = Math.max(g.stun, g.type === 'boss' ? .5 : 1.3); g.hitT = .3; sfx.hit(); alertGuard(g, G.player, .8); done = true; toast('Stone hit! He is dazed', 'good'); break;
       }
     }
-    if (done) { G.scene.remove(s.m); G.projectiles.splice(i, 1); sfx.thud(); makeNoise(q.x, q.z, 11, null); }
+    if (done) { G.scene.remove(s.m); G.projectiles.splice(i, 1); sfx.thud(); G.noises.push({ x: q.x, z: q.z, r: 14, by: null, distract: true }); }
   }
 }
 export function makeNoise(x, z, r, by) { G.noises.push({ x, z, r, by }); }
@@ -424,6 +545,7 @@ export function updateGuards(dt) {
     g.lastSeen.set(n.x, H(n.x, n.z), n.z);
     g.detect = Math.max(g.detect, n.soft ? .4 : .55);
     if (g.state !== 'search') { if (g.state !== 'suspicious') sfx.huh(); g.state = 'suspicious'; g.susT = 0; }
+    if (n.distract && !n.told) { n.told = true; toast('A guard heard it and goes to look', 'good'); }
   }
   for (const g of G.guards) {
     const r = g.rig;
@@ -592,7 +714,8 @@ export function updateAllies(dt) {
 export function updateActors(dt) {
   updatePlayer(dt);
   updateAllies(dt);
-  updateGuards(dt);
   updateProjectiles(dt);
+  updateArrows(dt);
+  updateGuards(dt);
   G.noises.length = 0;
 }
