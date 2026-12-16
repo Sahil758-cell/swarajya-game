@@ -5,8 +5,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { G, RANKS, loadProgress, resetProgress, saveProgress } from './state.js';
 import { PI, clamp, lerp, wrap, H, FORTS, buildHeightGrid } from './util.js';
-import { buildWorld, updateWorld, MOON_DIR, lightAt, inGapF } from './world.js';
-import { updateActors } from './actors.js';
+import { buildWorld, updateWorld, MOON_DIR, SUN_DIR, LIGHT_DIR, setTime, lightAt, inGapF, los } from './world.js';
+import { updateActors, aimRay } from './actors.js';
 import { startGame, updateMission, updateCutscene, updateTalk, inCutscene, objectiveTarget, onPlayerDied, onAlarm, retryCheckpoint, abandonMission, respawnFree, continueAfterEnd, bonusList, MISSION_LIST } from './mission.js';
 import { initAudio, setMuted, tickMusic, A } from './audio.js';
 import { toast } from './hud.js';
@@ -178,8 +178,8 @@ function updateHUD() {
   $('weap').textContent = p.weapon === 'bow' ? `Bow · ${p.arrows} arrows` : p.weapon === 'sling' ? `Sling · ${p.stones} stones` : 'Sword';
   const rt = $('reticle'), ai = p.aimInfo;
   rt.style.display = p.aiming ? 'block' : 'none';
-  rt.className = p.aiming && ai && ai.guard ? (ai.guard.state !== 'chase' && ai.guard.detect < .75 && ai.guard.type !== 'boss' ? 'kill' : 'hit') : '';
-  $('reticleTxt').textContent = p.aiming && ai ? (ai.guard ? (rt.className === 'kill' ? 'Silent kill' : ai.head ? 'Head' : 'Body') + ' · ' + Math.round(ai.d - 2) + ' m' : p.weapon === 'sling' ? 'Throw here to distract' : '') : '';
+  rt.className = p.aiming && ai && ai.guard ? (ai.guard.state !== 'chase' && ai.guard.detect < .75 && ai.guard.type !== 'boss' && !ai.guard.beast ? 'kill' : 'hit') : p.aiming && ai && ai.target ? 'hit' : '';
+  $('reticleTxt').textContent = p.aiming && ai ? (ai.target ? 'Target · ' + Math.round(ai.d - 2) + ' m' : ai.guard ? (rt.className === 'kill' ? 'Silent kill' : ai.head ? 'Head' : 'Body') + ' · ' + Math.round(ai.d - 2) + ' m' : ai.blocked && ai.d < 40 ? 'Blocked (bush, tree or wall)' : p.weapon === 'sling' ? 'Throw here to distract' : '') : '';
   const L = lightAt(p.pos.x, p.pos.y + 1, p.pos.z), v = (.3 + .9 * L) * (p.crouch ? .55 : 1) * (p.running ? 1.35 : 1) * (p.riding ? 1.7 : 1);
   const vs = clamp((v - .2) / .9, 0, 1), vt = vs < .36 ? ['Hidden', '#8fd18a'] : vs < .68 ? ['Visible', '#ffc46b'] : ['Exposed', '#ff6a55'];
   $('vis').textContent = vt[0]; $('vis').style.color = vt[1];
@@ -199,7 +199,8 @@ function updateHUD() {
     hudT = 12;
     const rk = RANKS[G.progress.done], nx = RANKS[G.progress.done + 1];
     $('rankName').textContent = rk;
-    $('rankSub').textContent = G.mission ? `${G.mission.def.year} · ${G.mission.def.title}` : nx ? `Izzat ${G.izzat} · next rank: ${nx}` : `Izzat ${G.izzat} · Commander of Swarajya`;
+    const hh = Math.floor(G.tod), mm = Math.floor((G.tod % 1) * 60), clock = `${hh}:${String(mm).padStart(2, '0')} ${G.tod > 6.5 && G.tod < 18.5 ? 'day' : 'night'}`;
+    $('rankSub').textContent = (G.mission ? '' : clock + ' · ') + (G.mission ? `${G.mission.def.year} · ${G.mission.def.title}` : nx ? `Izzat ${G.izzat} · next rank: ${nx}` : `Izzat ${G.izzat} · Commander of Swarajya`);
     const box = $('objs'); box.textContent = '';
     const now = document.createElement('div'); now.className = 'now'; now.textContent = G.objText || ''; box.appendChild(now);
     for (const b of bonusList()) { const d = document.createElement('div'); d.className = 'bonus ' + (b.state === 'fail' ? 'fail' : 'ok'); d.textContent = (b.state === 'fail' ? '✕ ' : '· ') + 'Bonus: ' + b.text; box.appendChild(d); }
@@ -248,6 +249,9 @@ function tick(real) {
   let dt = real;
   if (G.slowmo > 0) { G.slowmo -= real; dt *= .3; }
   const focus = G.player && G.mode !== 'menu' ? G.player.pos : camLook.set(0, 40, 0);
+  // the clock: 24 hours pass in 20 minutes of free roam; missions set their own time
+  if (G.mode === 'play' && !G.paused) { const rate = G.mission ? (G.mission.def.timeRate || 0) : 24 / 1200; G.tod = (G.tod + dt * rate) % 24; }
+  setTime(G.tod);
   updateWorld(dt, G.clock, focus);
   if (!G.paused) {
     if (G.mode === 'menu') menuCamera(G.clock);
@@ -265,7 +269,8 @@ function tick(real) {
   document.body.classList.toggle('cine', inCutscene());
   if (G.touchMode) updateTouchUI();
   $('hud').classList.toggle('cine', inCutscene() || G.mode === 'talk');
-  G.world.moonLight.position.copy(focus).addScaledVector(MOON_DIR, 140); G.world.moonLight.target.position.copy(focus);
+  G.world.moonLight.position.copy(focus).addScaledVector(LIGHT_DIR, 140); G.world.moonLight.target.position.copy(focus);
+  G.world.sun.position.copy(camera.position).addScaledVector(SUN_DIR, FAR * .8);
   G.world.sky.position.copy(camera.position); G.world.stars.position.copy(camera.position);
   G.world.moon.position.copy(camera.position).addScaledVector(MOON_DIR, FAR * .8);
   G.world.moonDisc.position.copy(camera.position).addScaledVector(MOON_DIR, FAR * .79);
@@ -300,6 +305,7 @@ requestAnimationFrame(frame);
   $('startBtn').disabled = false; $('startBtn').textContent = has && G.progress.done > 0 ? 'New game' : 'Begin the campaign';
   if (has && (G.progress.done > 0 || G.progress.outposts.length)) { $('contBtn').style.display = ''; $('contBtn').textContent = `Continue as ${RANKS[G.progress.done]}`; }
   window.__G = G;
-  window.__api = { startGame, retryCheckpoint, abandonMission, MISSION_LIST };
+  window.__api = { startGame, retryCheckpoint, abandonMission, MISSION_LIST, objectiveTarget };
   window.__sim = (sec, step = 1 / 30) => { for (let t = 0; t < sec; t += step) tick(step); };
+  window.__aimRay = aimRay; window.__los = los;
 })();

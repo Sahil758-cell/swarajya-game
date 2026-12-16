@@ -194,6 +194,7 @@ export const LOOKS = {
       adil: { cloth: [0x2d4a2a, 0x2a4433, 0x35502c], pag: [0xe6e0cf, 0x1d3320, 0xe6e0cf], band: 0x1d3320, sash: 0x7a1f1f },
       mughal: { cloth: [0x7a2a22, 0x6a1f1f, 0x8a3a26], pag: [0xf0e8d8, 0xd4a02a, 0xf0e8d8], band: 0xd4a02a, sash: 0xd4a02a },
       siddi: { cloth: [0x1d2440, 0x20283f, 0x2a2f4a], pag: [0x111111, 0xe0d8c8, 0x111111], band: 0x8a8a8a, sash: 0x3a6a8a },
+      bandit: { cloth: [0x3a3026, 0x2a2420, 0x4a3a2a], pag: [0x1a1410, 0x5a2a1a, 0x1a1410], band: 0x111111, sash: 0x5a1a1a },
     }[fac] || {};
     const off = kind === 'officer';
     return { cloth: off ? (fac === 'mughal' ? 0x3a1a4a : 0x2a3f6a) : F.cloth[i % 3], pants: 0xcfc6b0, pagadi: off ? 0xe8e0d0 : F.pag[i % 3], band: off ? 0xd4a02a : F.band, sash: off ? 0xb2242a : F.sash,
@@ -243,4 +244,72 @@ export function animateHorse(h, speed, dt) {
   h.body.rotation.x = Math.sin(p) * .05 * gal;
   h.neck.rotation.x = Math.sin(p + .5) * .12 * walk - gal * .15;
   h.tail.rotation.z = Math.sin(performance.now() / 400) * .15;
+}
+
+// ---------- tiger and cattle ----------
+function stripeTex() {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 64; const x = c.getContext('2d');
+  x.fillStyle = '#d9822b'; x.fillRect(0, 0, 128, 64);
+  x.fillStyle = '#1a1008';
+  for (let i = 0; i < 14; i++) { const px = i * 9.3 + 3; x.beginPath(); x.moveTo(px, 0); x.quadraticCurveTo(px + 5, 20, px - 2, 34); x.lineTo(px + 2, 34); x.quadraticCurveTo(px + 9, 18, px + 4, 0); x.fill(); }
+  x.fillStyle = 'rgba(245,230,200,.9)'; x.fillRect(0, 48, 128, 16);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+let STRIPES = null;
+export function makeTiger() {
+  STRIPES = STRIPES || stripeTex();
+  const m = mat(0xffffff); m.map = STRIPES; m.emissive = new THREE.Color(0);
+  const pale = mat(0xf2e6cc), dark = lam(0x120a06);
+  const root = grp(), body = grp(0, .78, 0); root.add(body);
+  const torso = mesh(new THREE.CylinderGeometry(.3, .33, 1.5, 12), m); torso.rotation.x = PI / 2; body.add(torso);
+  body.add(mesh(new THREE.SphereGeometry(.33, 10, 8), m, 0, 0, .72), mesh(new THREE.SphereGeometry(.32, 10, 8), m, 0, 0, -.72));
+  const neck = grp(0, .1, .9); body.add(neck);
+  const head = grp(0, .12, .12); neck.add(head);
+  head.add(mesh(new THREE.SphereGeometry(.27, 12, 10), m));
+  head.add(mesh(new THREE.BoxGeometry(.24, .17, .2), pale, 0, -.07, .24));
+  head.add(mesh(new THREE.SphereGeometry(.035, 6, 5), dark, 0, -.02, .35));
+  for (const sx of [-.15, .15]) { head.add(mesh(new THREE.SphereGeometry(.08, 6, 5), m, sx, .21, -.05)); head.add(mesh(new THREE.SphereGeometry(.03, 6, 5), lam(0xe8c040), sx * .6, .07, .24)); }
+  const tail = grp(0, .08, -1.02); body.add(tail);
+  const tl = mesh(new THREE.CylinderGeometry(.05, .035, .95, 6).translate(0, -.47, 0), m); tl.rotation.x = -2.3; tail.add(tl);
+  const legs = [];
+  for (const [x, z] of [[-.19, .62], [.19, .62], [-.19, -.62], [.19, -.62]]) {
+    const th = grp(x, -.1, z); body.add(th);
+    th.add(mesh(new THREE.CylinderGeometry(.1, .08, .38, 6).translate(0, -.19, 0), m));
+    const kn = grp(0, -.38, 0); th.add(kn); kn.add(mesh(new THREE.CylinderGeometry(.07, .07, .3, 6).translate(0, -.15, 0), m));
+    kn.add(mesh(new THREE.SphereGeometry(.085, 6, 5), pale, 0, -.3, .03));
+    legs.push({ th, kn });
+  }
+  root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return { root, body, neck, head, legs, tail, phase: 0, cloth: m, weapon: null, tiger: true };
+}
+export function animateTiger(h, speed, dt, pounce = 0, dead = false) {
+  if (dead) { h.body.rotation.z = lerp(h.body.rotation.z, PI / 2, Math.min(1, dt * 5)); h.body.position.y = lerp(h.body.position.y, .32, Math.min(1, dt * 5)); return; }
+  const run = clamp(speed / 8, 0, 1), walk = clamp(speed / 2, 0, 1);
+  h.phase += dt * (speed > .2 ? 3 + speed * .9 : 0);
+  const p = h.phase, offs = run > .5 ? [0, .3, 2.8, 3.1] : [0, PI, PI / 2, PI * 1.5];
+  h.legs.forEach((l, i) => { const s = Math.sin(p + offs[i]); l.th.rotation.x = s * (.4 + run * .4) * walk - (i < 2 ? pounce * .9 : -pounce * .6); l.kn.rotation.x = Math.max(0, Math.sin(p + offs[i] + 1.2)) * .7 * walk; });
+  h.body.position.y = .78 + Math.abs(Math.sin(p)) * .06 * walk + pounce * .5;
+  h.body.rotation.x = Math.sin(p) * .07 * run - pounce * .35;
+  h.neck.rotation.x = -run * .1;
+  h.tail.rotation.z = Math.sin(performance.now() / 300) * .3; h.tail.rotation.x = run * .5;
+}
+export function makeCow(i = 0) {
+  const m = mat([0xeae4d8, 0x8a6a4a, 0xd8cfc0, 0x5a4636][i % 4]), dark = lam(0x2a2018), horn = lam(0xd8ccb0);
+  const root = grp(), body = grp(0, 1.0, 0); root.add(body);
+  const t = mesh(new THREE.BoxGeometry(.6, .62, 1.4), m); body.add(t);
+  body.add(mesh(new THREE.SphereGeometry(.24, 8, 6), m, 0, .36, .45)); // hump
+  const head = grp(0, .1, .82); body.add(head);
+  head.add(mesh(new THREE.BoxGeometry(.3, .34, .5), m, 0, 0, .12));
+  for (const sx of [-1, 1]) { const h = mesh(new THREE.ConeGeometry(.045, .38, 5), horn, sx * .14, .3, 0); h.rotation.z = -sx * .5; head.add(h); }
+  const legs = [];
+  for (const [x, z] of [[-.2, .55], [.2, .55], [-.2, -.55], [.2, -.55]]) { const th = grp(x, -.3, z); body.add(th); th.add(mesh(new THREE.CylinderGeometry(.07, .06, .72, 6).translate(0, -.36, 0), m)); th.add(mesh(new THREE.CylinderGeometry(.065, .065, .08, 6), dark, 0, -.7, 0)); legs.push({ th }); }
+  const tail = mesh(new THREE.CylinderGeometry(.025, .02, .7, 4).translate(0, -.35, 0), m, 0, .25, -.7); body.add(tail);
+  root.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return { root, body, head, legs, tail, phase: 0 };
+}
+export function animateCow(c, speed, dt, graze) {
+  c.phase += dt * speed * 3;
+  c.legs.forEach((l, i) => { l.th.rotation.x = Math.sin(c.phase + (i % 3 ? PI : 0)) * .35 * clamp(speed, 0, 1); });
+  c.head.rotation.x = lerp(c.head.rotation.x, graze ? .9 : 0, Math.min(1, dt * 2));
+  c.tail.rotation.z = Math.sin(performance.now() / 500 + c.phase) * .25;
 }

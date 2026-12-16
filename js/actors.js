@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { G } from './state.js';
 import { PI, TAU, clamp, lerp, wrap, lerpAngle, H, grad, FORTS } from './util.js';
 import { collide, los, lightAt, inGapF, gapHalf } from './world.js';
-import { makeRig, animateRig, tint, LOOKS, makeHorse, animateHorse } from './chars.js';
+import { makeRig, animateRig, tint, LOOKS, makeHorse, animateHorse, makeTiger, animateTiger } from './chars.js';
 import { sfx } from './audio.js';
 import { toast, addIzzat, flash } from './hud.js';
 
@@ -49,29 +49,46 @@ function cycleWeapon() {
 }
 // what the centre of the screen points at
 const RD = new THREE.Vector3(), RO = new THREE.Vector3(), RQ = new THREE.Vector3();
+// things you can shoot: enemies, plus archery targets
+const aimables = () => { const out = []; for (const g of G.guards) if (!g.dead && g.active) out.push(g); for (const t of G.targets || []) if (!t.dead) out.push(t); return out; };
+const hOf = g => g.beast ? 1.2 : g.isTarget ? 1.7 : 2.05;
 export function aimRay(maxD) {
   const cam = G.camera; cam.getWorldDirection(RD); RO.copy(cam.position);
   const skip = cam.position.distanceTo(G.player.pos) + .5;
-  let guard = null, head = false, lastS = skip;
+  // how far the shot can travel before ground, walls, trees or bushes stop it
+  let free = maxD, blocked = false, lastS = skip;
   for (let s = skip; s < maxD; s += s < 40 ? .4 : .8) {
     RQ.copy(RO).addScaledVector(RD, s);
-    if (RQ.y < H(RQ.x, RQ.z)) return { point: RQ.clone(), guard: null, d: s };
+    if (RQ.y < H(RQ.x, RQ.z)) { free = s; break; }
     if (s - lastS > 2.5) {
       const ax = RO.x + RD.x * lastS, ay = RO.y + RD.y * lastS, az = RO.z + RD.z * lastS;
-      if (!los(ax, ay, az, RQ.x, RQ.y, RQ.z)) return { point: RQ.clone(), guard: null, d: s, blocked: true };
+      if (!los(ax, ay, az, RQ.x, RQ.y, RQ.z)) { free = s; blocked = true; break; }
       lastS = s;
     }
-    for (const g of G.guards) {
-      if (g.dead || !g.active) continue;
-      const dx = RQ.x - g.pos.x, dz = RQ.z - g.pos.z;
-      if (dx * dx + dz * dz < .16 && RQ.y > g.pos.y + .1 && RQ.y < g.pos.y + 2.05) {
-        const ax = RO.x + RD.x * lastS, ay = RO.y + RD.y * lastS, az = RO.z + RD.z * lastS;
-        if (!los(ax, ay, az, RQ.x - RD.x * .5, RQ.y - RD.y * .5, RQ.z - RD.z * .5)) return { point: RQ.clone(), guard: null, d: s, blocked: true };
-        guard = g; head = RQ.y > g.pos.y + 1.55; return { point: RQ.clone(), guard, head, d: s };
-      }
-    }
   }
-  return { point: RO.clone().addScaledVector(RD, maxD), guard: null, d: maxD };
+  // the enemy closest to the crosshair (with a little help, like most action games)
+  let best = null, bs = 1e9;
+  for (const g of aimables()) {
+    const h = hOf(g), cx = g.pos.x - RO.x, cz = g.pos.z - RO.z;
+    const along = cx * RD.x + (g.pos.y + h * .6 - RO.y) * RD.y + cz * RD.z;
+    if (along < skip || along > free + 1.5 || along > maxD) continue;
+    const ry = RO.y + RD.y * along, rx = RO.x + RD.x * along, rz = RO.z + RD.z * along;
+    const lat = Math.hypot(rx - g.pos.x, rz - g.pos.z);
+    const below = g.pos.y + .1 - ry, above = ry - (g.pos.y + h);
+    const vert = Math.max(0, below, above);
+    const miss = Math.hypot(Math.max(0, lat - .45), vert);
+    const allow = Math.max(.6, along * .04);
+    if (miss > allow) continue;
+    const score = miss / allow + along * .001;
+    if (score < bs) { bs = score; best = { g, along, direct: miss === 0, head: miss === 0 && !g.isTarget && ry > g.pos.y + (g.beast ? .8 : 1.55), ry: clamp(ry, g.pos.y + .3, g.pos.y + h - .1) }; }
+  }
+  if (best) {
+    const sx = RO.x + RD.x * skip, sy = RO.y + RD.y * skip, sz = RO.z + RD.z * skip;
+    const aimY = best.direct ? best.ry : best.g.pos.y + hOf(best.g) * .62;
+    if (los(sx, sy, sz, best.g.pos.x, aimY, best.g.pos.z) || best.along < 4)
+      return { point: new THREE.Vector3(best.g.pos.x, aimY, best.g.pos.z), guard: best.g.isTarget ? null : best.g, target: best.g.isTarget ? best.g : null, head: best.head, d: best.along, assist: !best.direct };
+  }
+  return { point: RO.clone().addScaledVector(RD, free), guard: null, d: free, blocked };
 }
 const arrowGeo = (() => { const g = new THREE.CylinderGeometry(.012, .012, .85, 4).rotateX(PI / 2); return g; })();
 const tipGeo = new THREE.ConeGeometry(.03, .1, 4).rotateX(PI / 2).translate(0, 0, .47), fletchGeo = new THREE.BoxGeometry(.06, .005, .12).translate(0, 0, -.38);
@@ -83,7 +100,6 @@ function shootArrow() {
   if (p.bowCD > 0 || p.roll) return;
   p.bowCD = .7; p.arrows--; G.stats.arrows = (G.stats.arrows || 0) + 1;
   const info = aimRay(140), aim = info.point;
-  if (info.guard) { aim.x = info.guard.pos.x; aim.z = info.guard.pos.z; } // aim at the body's centre line
   const cam = G.camera, cd = new THREE.Vector3(); cam.getWorldDirection(cd);
   const start = cam.position.clone().addScaledVector(cd, cam.position.distanceTo(p.pos) + .3);
   if (start.y < H(start.x, start.z) + .8) start.y = H(start.x, start.z) + .8;
@@ -109,14 +125,13 @@ function updateArrows(dt) {
     // did it hit someone?
     let hit = null, head = false;
     const sx = q.x - px, sz = q.z - pz, L2 = sx * sx + sz * sz || 1e-6;
-    for (const g of G.guards) {
-      if (g.dead || !g.active) continue;
-      if (Math.abs(g.pos.x - q.x) > 6 || Math.abs(g.pos.z - q.z) > 6) continue;
+    for (const g of aimables()) {
+      if (Math.abs(g.pos.x - q.x) > 8 || Math.abs(g.pos.z - q.z) > 8) continue;
       const t = clamp(((g.pos.x - px) * sx + (g.pos.z - pz) * sz) / L2, 0, 1);
-      const hx = px + sx * t - g.pos.x, hz = pz + sz * t - g.pos.z, hy = py + (q.y - py) * t;
-      if (hx * hx + hz * hz < .2 && hy > g.pos.y + .1 && hy < g.pos.y + 2.05) { hit = g; head = hy > g.pos.y + 1.55; break; }
+      const hx = px + sx * t - g.pos.x, hz = pz + sz * t - g.pos.z, hy = py + (q.y - py) * t, h = hOf(g);
+      if (hx * hx + hz * hz < .3 && hy > g.pos.y && hy < g.pos.y + h + .1) { hit = g; head = !g.isTarget && hy > g.pos.y + (g.beast ? .8 : 1.55); break; }
     }
-    if (hit) { arrowHit(hit, head); G.scene.remove(a.m); G.arrows.splice(i, 1); continue; }
+    if (hit) { if (hit.isTarget) { G.hooks.targetHit?.(hit); sfx.thud(); a.stuck = 20; continue; } arrowHit(hit, head); G.scene.remove(a.m); G.arrows.splice(i, 1); continue; }
     if (q.y < H(q.x, q.z) || !los(px, py, pz, q.x, q.y, q.z) || a.t > 4) {
       G.lastArrowStop = [Math.round(q.x), +q.y.toFixed(1), Math.round(q.z), q.y < H(q.x, q.z) ? 'ground' : a.t > 4 ? 'time' : 'blocked'];
       a.stuck = 15; sfx.thud(); G.noises.push({ x: q.x, z: q.z, r: 4, by: null, soft: true });
@@ -125,9 +140,10 @@ function updateArrows(dt) {
 }
 function arrowHit(g, head) {
   const p = G.player;
-  const unaware = g.state !== 'chase' && g.detect < .75 && g.type !== 'boss';
+  const unaware = g.state !== 'chase' && g.detect < .75 && g.type !== 'boss' && !g.beast;
   if (unaware) { kill(g, 'silent'); if (head) addIzzat(20, 'Headshot'); return; }
-  const dmg = head ? (g.type === 'boss' ? 4 : 99) : 2;
+  const up = G.progress.bowUp ? 2 : 1;
+  const dmg = head ? (g.type === 'boss' || g.beast ? 4 * up : 99) : 2 * up;
   g.hp -= dmg; g.hitT = .3; sfx.hit();
   alertGuard(g, p);
   if (g.hp <= 0) { kill(g, 'fight'); if (head) addIzzat(20, 'Headshot'); }
@@ -300,7 +316,7 @@ function startPlayerAttack() {
   sfx.swing();
 }
 function isUnawareFromBehind(g) {
-  if (g.kind !== 'guard' || g.dead || g.type === 'boss') return false;
+  if (g.kind !== 'guard' || g.dead || g.type === 'boss' || g.beast) return false;
   if (g.state === 'chase' || g.detect > .75) return false;
   const p = G.player, gf = fwd(g), tx = p.pos.x - g.pos.x, tz = p.pos.z - g.pos.z, d = Math.hypot(tx, tz) || 1;
   return gf.x * tx / d + gf.z * tz / d < -.15 || p.crouch || g.state === 'sleep';
@@ -332,7 +348,7 @@ function resolvePlayerStrike(a) {
   if (a.kind === 3) { kill(g, g.state !== 'chase' ? 'silent' : 'finisher'); G.cam.shake = .25; return; }
   if (!p.riding && isUnawareFromBehind(g)) { kill(g, 'silent'); return; }
   const gf = fwd(g), facing = gf.x * (p.pos.x - g.pos.x) + gf.z * (p.pos.z - g.pos.z) > 0;
-  const blockChance = g.type === 'boss' ? .5 : g.type === 'officer' ? .45 : .26;
+  const blockChance = g.beast ? 0 : g.type === 'boss' ? .5 : g.type === 'officer' ? .45 : .26;
   if (g.state === 'chase' && !g.atk && g.stun <= 0 && facing && Math.random() < blockChance) {
     sfx.clang(); g.blockT = .35; p.atkCD = .35; p.st = Math.max(0, p.st - 6); return;
   }
@@ -453,6 +469,42 @@ function sees(g, e, vis) {
   if (!los(g.pos.x, eye, g.pos.z, e.pos.x, ty, e.pos.z)) return -1;
   return clamp(d / range + (c < .5 ? .35 : 0), 0, 1);
 }
+// ===================== TIGER =====================
+export function makeBeast(x, z, opts = {}) {
+  const rig = makeTiger(); G.scene.add(rig.root);
+  const hp = opts.hp || 12;
+  const g = { kind: 'guard', beast: true, type: 'beast', team: 1, rig, pos: new THREE.Vector3(x, H(x, z), z), yaw: 0, hp, maxHp: hp, dead: false, speed: 0, atk: null, atkCD: 0, stun: 0, hitT: 0, id: nextId++, active: true,
+    state: 'patrol', detect: 0, target: null, lastSeen: new THREE.Vector3(), home: [x, z], wanderT: 0, goal: null, pounce: 0, name: opts.name || 'Man-eater', tag: opts.tag, gid: opts.id || 0, found: true, token: false, wps: [], lostT: 0 };
+  rig.root.position.copy(g.pos); G.guards.push(g); return g;
+}
+function updateBeast(g, dt) {
+  const r = g.rig, p = G.player;
+  if (g.dead) { animateTiger(r, 0, dt, 0, true); r.root.position.copy(g.pos); return; }
+  if (g.stun > 0) g.stun -= dt; if (g.hitT > 0) g.hitT -= dt; if (g.atkCD > 0) g.atkCD -= dt;
+  const d = flatDist(g.pos, p.pos);
+  if (g.state !== 'chase' && !p.dead) {
+    const sense = (p.crouch ? 9 : 16) * (p.running ? 1.5 : 1) * (p.riding ? 1.4 : 1);
+    if (d < sense) { g.state = 'chase'; g.target = p; sfx.roar && sfx.roar(); }
+  }
+  let sp = 0;
+  if (g.stun > 0) { }
+  else if (g.state === 'chase' && !p.dead) {
+    if (g.pounce > 0) {
+      g.pounce -= dt; const f = fwd(g); g.pos.x += f.x * 9 * dt; g.pos.z += f.z * 9 * dt; sp = 9;
+      if (!g.atk && g.pounce < .3 && d < 2.2) { g.atk = true; damagePlayer(g, 22); }
+    } else if (d < 4.5 && g.atkCD <= 0) { g.pounce = .55; g.atkCD = 2.2; g.atk = null; g.yaw = Math.atan2(p.pos.x - g.pos.x, p.pos.z - g.pos.z); sfx.roar && sfx.roar(); }
+    else if (d > 2) { moveTo(g, p.pos.x, p.pos.z, g.atkCD > 1.2 ? 3 : 8.5, dt); sp = g.atkCD > 1.2 ? 3 : 8.5; }
+    if (d > 90) { g.state = 'patrol'; }
+  } else {
+    g.wanderT -= dt;
+    if (g.wanderT <= 0) { g.wanderT = 4 + Math.random() * 6; g.goal = [g.home[0] + (Math.random() - .5) * 30, g.home[1] + (Math.random() - .5) * 30]; }
+    if (g.goal && !moveTo(g, g.goal[0], g.goal[1], 1.6, dt)) sp = 1.6;
+  }
+  g.pos.y = H(g.pos.x, g.pos.z);
+  animateTiger(r, sp, dt, g.pounce > 0 ? Math.sin(clamp(g.pounce / .55, 0, 1) * PI) : 0);
+  r.root.position.copy(g.pos); r.root.rotation.y = g.yaw;
+  r.cloth.emissive.setRGB(g.hitT > 0 ? .5 : 0, 0, 0);
+}
 export function alertGuard(g, who, level = 1) {
   if (g.dead) return;
   g.detect = Math.max(g.detect, level); g.lastSeen.copy(who.pos); g.target = who;
@@ -550,6 +602,7 @@ export function updateGuards(dt) {
   for (const g of G.guards) {
     const r = g.rig;
     if (!g.active) continue;
+    if (g.beast) { updateBeast(g, dt); continue; }
     if (g.dead) { animateRig(r, { dead: true }, dt); r.root.position.copy(g.pos); r.root.rotation.y = g.yaw; continue; }
     if (g.stun > 0) g.stun -= dt;
     if (g.hitT > 0) g.hitT -= dt;

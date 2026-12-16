@@ -121,5 +121,8 @@ export const sfx = {
   cannon: () => { noise(1.2, 90, .6, .5); tone(45, 1.2, 'sine', .4, 0, .5); },
   drums: () => { for (let k = 0; k < 8; k++) { tone(80, .3, 'sine', .3, k * .25, .5); noise(.08, 600, .1, 1, k * .25 + .12); } },
   horn: () => { tone(220, 1.6, 'sawtooth', .09, 0, 1.02); tone(330, 1.4, 'sawtooth', .06, .1, 1.02); },
+  roar: () => { noise(1.1, 220, .35, .45); tone(110, 1, 'sawtooth', .09, 0, .55); tone(75, 1.1, 'sine', .25, 0, .6); },
+  temple: () => { tone(880, 2.2, 'sine', .07); tone(1320, 1.4, 'sine', .03); tone(660, 2.6, 'triangle', .04, .02); },
+  moo: () => { tone(140, .9, 'sawtooth', .05, 0, .8); tone(150, .5, 'sine', .08, .3, .9); },
   rankup: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, 1.2, 'triangle', .1, i * .15)); tone(262, 2.5, 'sawtooth', .05, .6); },
 };

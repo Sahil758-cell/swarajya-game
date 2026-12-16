@@ -3,6 +3,10 @@ import { G } from './state.js';
 import { PI, TAU, clamp, lerp, sstep, wrap, rng, hash, fbm, H, grad, pathW, roadW, khindInfo, HALF, GRID, SITES, FORTS, FORT, OUTPOSTS, ROADS, gatePoint } from './util.js';
 
 export const MOON_DIR = new THREE.Vector3(30, 80, 70).normalize();
+export const SUN_DIR = new THREE.Vector3(0, 1, 0);
+export const LIGHT_DIR = new THREE.Vector3().copy(MOON_DIR);   // the light that casts shadows now
+export const WATER = -1.6;
+export const SKY = { day: 0, dusk: 0 };
 const V = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
 const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), S3 = new THREE.Vector3();
 
@@ -183,7 +187,7 @@ export function los(ax, ay, az, bx, by, bz) {
 }
 export function lightAt(x, y, z) {
   const g = grad(x, z); V.set(-g.x, 1, -g.z).normalize();
-  let L = .1 + .2 * Math.max(0, V.dot(MOON_DIR));
+  let L = .1 + .2 * Math.max(0, V.dot(LIGHT_DIR)) * (1 - SKY.day) + SKY.day * .8;
   G.tgrid.query(x, z, 15, t => { const d = Math.hypot(t.x - x, t.y - y, t.z - z); if (d < t.reach) L += (1 - d / t.reach) * .85; });
   for (const gd of G.guards) if (gd.torch && !gd.dead && gd.active) { const d = Math.hypot(gd.pos.x - x, gd.pos.z - z); if (d < 7) L += (1 - d / 7) * .5; }
   return clamp(L, 0, 1);
@@ -192,13 +196,18 @@ export function lightAt(x, y, z) {
 // ---------- sky ----------
 function sky(scene) {
   const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { moonDir: { value: MOON_DIR } },
+    side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { moonDir: { value: MOON_DIR }, sunDir: { value: SUN_DIR }, day: { value: 0 }, dusk: { value: 0 } },
     vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-    fragmentShader: `varying vec3 vP; uniform vec3 moonDir;
+    fragmentShader: `varying vec3 vP; uniform vec3 moonDir; uniform vec3 sunDir; uniform float day; uniform float dusk;
       void main(){ float h = clamp(vP.y,0.,1.);
-        vec3 zen = vec3(.002,.004,.014), hor = vec3(.016,.024,.07), glow = vec3(.07,.04,.06);
-        vec3 c = mix(hor, zen, pow(h,.55)); c += glow * pow(1.-h, 8.) * .35;
-        float m = max(dot(vP, moonDir),0.); c += vec3(.06,.08,.14) * pow(m, 14.);
+        vec3 zen = mix(vec3(.002,.004,.014), vec3(.05,.16,.48), day), hor = mix(vec3(.016,.024,.07), vec3(.42,.56,.76), day);
+        vec3 c = mix(hor, zen, pow(h,.5)); c += vec3(.07,.04,.06) * pow(1.-h, 8.) * .35 * (1.-day);
+        vec2 sh = normalize(sunDir.xz + 1e-4), vh = normalize(vP.xz + 1e-4);
+        float sa = max(dot(sh, vh), 0.);
+        c += vec3(.95,.38,.12) * dusk * pow(1.-h, 3.5) * (.25 + .9*pow(sa, 3.));
+        float s = max(dot(vP, sunDir), 0.);
+        c += vec3(1.,.86,.62) * pow(s, 900.) * 6. * step(-.04, sunDir.y) + vec3(.7,.5,.3) * pow(s, 10.) * .3 * max(day, dusk);
+        float m = max(dot(vP, moonDir), 0.); c += vec3(.06,.08,.14) * pow(m, 14.) * (1.-day);
         gl_FragColor = vec4(c,1.); }`
   });
   const s = new THREE.Mesh(new THREE.SphereGeometry(1400, 32, 16), mat); s.renderOrder = -10; scene.add(s); G.world.sky = s;
@@ -209,7 +218,7 @@ function sky(scene) {
     const b = .5 + r() * .5; cols.set([b, b, b * (1 + r() * .2)], i * 3);
   }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-  const stars = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.7, sizeAttenuation: false, fog: false, vertexColors: true }));
+  const stars = new THREE.Points(g, new THREE.PointsMaterial({ size: 1.7, sizeAttenuation: false, fog: false, vertexColors: true, transparent: true }));
   scene.add(stars); G.world.stars = stars;
   const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex('rgba(255,252,240,1)', 'rgba(200,215,255,.35)'), fog: false, depthWrite: false }));
   moon.scale.set(220, 220, 1); scene.add(moon); G.world.moon = moon;
@@ -217,9 +226,75 @@ function sky(scene) {
   disc.scale.set(46, 46, 1); scene.add(disc); G.world.moonDisc = disc;
 }
 
+function cloudTex() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const x = c.getContext('2d'), r = rng(5);
+  for (let i = 0; i < 26; i++) {
+    const cx = 40 + r() * 176, cy = 50 + r() * 40, rad = 18 + r() * 34, g = x.createRadialGradient(cx, cy, 2, cx, cy, rad);
+    g.addColorStop(0, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, 256, 128);
+  }
+  return new THREE.CanvasTexture(c);
+}
+function clouds(sc) {
+  const tex = cloudTex(), list = [], r = rng(8);
+  for (let i = 0; i < 24; i++) {
+    const m = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false, opacity: .7 });
+    const s = new THREE.Sprite(m); const k = 90 + r() * 120; s.scale.set(k * 2, k, 1);
+    s.userData = { ox: (r() - .5) * 1000, oz: (r() - .5) * 1000, y: 150 + r() * 90, sp: .6 + r() * .8 };
+    sc.add(s); list.push(s);
+  }
+  G.world.clouds = list;
+}
+function waterNormals() {
+  const n = 128, c = document.createElement('canvas'); c.width = c.height = n;
+  const x = c.getContext('2d'), img = x.createImageData(n, n), h = (i, j) => fbm(i * .09, j * .09, 3) + Math.sin(i * .3) * .05;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const dx = h(i + 1, j) - h(i - 1, j), dz = h(i, j + 1) - h(i, j - 1), k = (j * n + i) * 4;
+    img.data[k] = 128 - dx * 300; img.data[k + 1] = 128 - dz * 300; img.data[k + 2] = 255; img.data[k + 3] = 255;
+  }
+  x.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(70, 70); return t;
+}
+function water(sc) {
+  const nm = waterNormals();
+  const mat = new THREE.MeshPhongMaterial({ color: 0x1e3c4c, specular: 0x9ab0c8, shininess: 110, transparent: true, opacity: .86, normalMap: nm, normalScale: new THREE.Vector2(.6, .6) });
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rotateX(-PI / 2), mat);
+  m.position.y = WATER; m.receiveShadow = true; sc.add(m); G.world.water = { m, nm };
+}
+function sunSprites(sc) {
+  const sun = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex('rgba(255,250,230,1)', 'rgba(255,200,120,.45)'), fog: false, depthWrite: false, transparent: true }));
+  sun.scale.set(240, 240, 1); sc.add(sun); G.world.sun = sun;
+}
+
+// ---------- day and night ----------
+const C1 = new THREE.Color(), C2 = new THREE.Color();
+const NIGHT_FOG = new THREE.Color(0x101a3c), DAY_FOG = new THREE.Color(0x9fb8d4), DUSK_FOG = new THREE.Color(0xc0886a);
+export function setTime(hour) {
+  const ang = (hour - 6) / 24 * TAU;
+  SUN_DIR.set(Math.cos(ang) * .92, Math.sin(ang), .38).normalize();
+  MOON_DIR.set(-SUN_DIR.x, Math.max(-SUN_DIR.y, .12), .3).normalize();
+  const day = sstep((SUN_DIR.y + .06) / .3), dusk = clamp(1 - Math.abs(SUN_DIR.y + .02) / .22, 0, 1);
+  SKY.day = day; SKY.dusk = dusk;
+  const w = G.world, L = w.moonLight;
+  if (SUN_DIR.y > -.03) { LIGHT_DIR.copy(SUN_DIR); L.intensity = lerp(.35, 2.7, day); L.color.copy(C1.set(0xffa860).lerp(C2.set(0xfff0dc), day)); }
+  else { LIGHT_DIR.copy(MOON_DIR); L.intensity = 1.2 * (1 - dusk * .6); L.color.set(0xbccbff); }
+  w.hemi.color.copy(C1.set(0x6a80cc).lerp(C2.set(0xb8d4ff), day));
+  w.hemi.groundColor.copy(C1.set(0x1c1610).lerp(C2.set(0x5a4c34), day));
+  w.hemi.intensity = lerp(.8, 1.15, day);
+  const fog = G.scene.fog; fog.color.copy(NIGHT_FOG).lerp(DAY_FOG, day).lerp(DUSK_FOG, dusk * .45);
+  fog.density = G.q.fog * lerp(1, .72, day);
+  w.sky.material.uniforms.day.value = day; w.sky.material.uniforms.dusk.value = dusk;
+  w.stars.material.opacity = 1 - Math.max(day, dusk * .7);
+  w.moon.material.opacity = w.moonDisc.material.opacity = 1 - day;
+  w.sun.visible = SUN_DIR.y > -.1; w.sun.material.opacity = clamp((SUN_DIR.y + .1) * 6, 0, 1);
+  w.night = 1 - day * .9;
+  if (MAT.glowMat) { MAT.glowMat.opacity = (MAT.glowBase ??= MAT.glowMat.opacity) * (1 - day * .8); }
+  for (const c of w.clouds) { c.material.color.copy(C1.set(0x252c48).lerp(C2.set(0xffffff), day).lerp(C2.set(0xffa070), dusk * .5)); c.material.opacity = lerp(.45, .75, day); }
+}
+
 // ---------- terrain in chunks ----------
 const C_GRASS = new THREE.Color(.16, .25, .11), C_LUSH = new THREE.Color(.12, .22, .1), C_DRY = new THREE.Color(.22, .2, .12),
-  C_ROCK = new THREE.Color(.24, .22, .21), C_RED = new THREE.Color(.34, .2, .13), C_PATH = new THREE.Color(.21, .17, .13), C_FARM = new THREE.Color(.27, .24, .12);
+  C_ROCK = new THREE.Color(.24, .22, .21), C_RED = new THREE.Color(.34, .2, .13), C_PATH = new THREE.Color(.21, .17, .13), C_FARM = new THREE.Color(.27, .24, .12), C_MUD = new THREE.Color(.26, .22, .16);
 function terrainColor(x, z, y, c) {
   const g = grad(x, z), s = Math.hypot(g.x, g.z);
   let plateau = 0;
@@ -229,6 +304,7 @@ function terrainColor(x, z, y, c) {
   c.lerp(C_RED, sstep((fbm(x * .05 + 9, z * .05) - .55) * 4) * .5);
   const dp = Math.hypot(x - SITES.pune.x, z - SITES.pune.z); if (dp < 170) c.lerp(C_FARM, (1 - dp / 170) * .5 * (fbm(x * .08, z * .02) > .5 ? 1 : .4));
   c.lerp(C_ROCK, sstep((s - .5) / .55));
+  if (y < WATER + 1.2) c.lerp(C_MUD, clamp((WATER + 1.2 - y) / 1.2, 0, 1) * .8);
   const pw = Math.max(pathW(x, z), roadW(x, z) * .9); if (pw > .25) c.lerp(C_PATH, (pw - .25) * 1.2);
   const dh = Math.hypot(x - SITES.hub.x, z - SITES.hub.z); if (dh < 22) c.lerp(C_PATH, (1 - dh / 22) * .55);
   c.multiplyScalar(.88 + hash(Math.round(x * 3), Math.round(z * 3)) * .24);
@@ -285,6 +361,7 @@ function scatterGrass(cx, cz) {
     if (FORTS.some(f => Math.hypot(x - f.x, z - f.z) < f.rw + 1.5 && (Math.hypot(x - f.x, z - f.z) > f.rw - 2 || r() < .7))) continue;
     if (Math.hypot(x - SITES.hub.x, z - SITES.hub.z) < 16) continue;
     const k = .7 + r() * .8, y = H(x, z);
+    if (y < WATER + .25) continue;
     M4.compose(V.set(x, y - .03, z), Q.setFromAxisAngle(UP, r() * TAU), S3.set(k, k * (.8 + r() * .6), k)); im.setMatrixAt(n, M4);
     const dry = y > 34 ? .5 : 0;
     c.setRGB(.2 + r() * .08 + dry * .15, .3 + r() * .1, .12 + r() * .05); im.setColorAt(n, c);
@@ -298,6 +375,7 @@ function scatterGrass(cx, cz) {
 function avoidZone(x, z, pad = 0) {
   for (const f of FORTS) { const r = Math.hypot(x - f.x, z - f.z); if (f.flat ? r < f.rw + 8 + pad : r < f.rp + f.cliffW + 2 + pad) return true; }
   if (pathW(x, z) > .05 || roadW(x, z) > .15) return true;
+  if (H(x, z) < WATER + .5) return true;
   for (const s of [SITES.hub]) if (Math.hypot(x - s.x, z - s.z) < 30 + pad) return true;
   for (const o of OUTPOSTS) if (Math.hypot(x - o.x, z - o.z) < 16) return true;
   const k = khindInfo(x, z); if (k.d < 9 && k.t > -.1 && k.t < 1.1) return true;
@@ -669,18 +747,18 @@ function particles(sc) {
 export function buildWorld(progress) {
   const sc = G.scene;
   makeMats();
-  sc.add(new THREE.HemisphereLight(0x6a80cc, 0x1c1610, .8));
+  const hemi = new THREE.HemisphereLight(0x6a80cc, 0x1c1610, .8); sc.add(hemi); G.world.hemi = hemi;
   const moon = new THREE.DirectionalLight(0xbccbff, 1.2);
   moon.castShadow = G.q.shadow > 0; const sm = G.q.shadow || 512; moon.shadow.mapSize.set(sm, sm);
   const se = G.q.shadow >= 4096 ? 70 : 45; Object.assign(moon.shadow.camera, { left: -se, right: se, top: se, bottom: -se, near: 1, far: 330 });
   moon.shadow.bias = -.0005; moon.shadow.normalBias = .04;
   sc.add(moon, moon.target); G.world.moonLight = moon;
-  sky(sc); progress && progress('Laying the Sahyadri');
+  sky(sc); sunSprites(sc); clouds(sc); progress && progress('Laying the Sahyadri');
   terrain(sc);
   for (const f of FORTS) { if (f.doors) f.gateState = f.id === 'torna' ? 'ajar' : 'open'; fort(f); }
   tornaExtras(); village(); puneCamp(); khindDressing(); salherField(); outposts();
   progress && progress('Growing the forests');
-  vegetation(sc); grass(sc); lightPool(sc); beacon(sc); particles(sc);
+  vegetation(sc); grass(sc); water(sc); lightPool(sc); beacon(sc); particles(sc);
 }
 
 // ---------- per frame ----------
@@ -688,7 +766,10 @@ const doorTarget = { ajar: .3, open: 1.45, shut: 0 };
 let lightT = 0;
 export function updateWorld(dt, t, focus) {
   G.world.wind.value = t;
-  for (const L of G.world.lights) { const k = L.userData.t; if (k) L.intensity = (27 + Math.sin(t * 9 + k.ph) * 4 + Math.sin(t * 17 + k.ph) * 2.5) * k.big; }
+  const nf = G.world.night ?? 1;
+  for (const L of G.world.lights) { const k = L.userData.t; if (k) L.intensity = (27 + Math.sin(t * 9 + k.ph) * 4 + Math.sin(t * 17 + k.ph) * 2.5) * k.big * nf; }
+  if (G.world.water) { G.world.water.nm.offset.set(t * .004, t * .0025); }
+  if (focus) for (const c of G.world.clouds) { const u = c.userData; let x = u.ox + t * u.sp * 2, z = u.oz; x = ((x - focus.x + 500) % 1000 + 1000) % 1000 - 500 + focus.x; z = ((z - focus.z + 500) % 1000 + 1000) % 1000 - 500 + focus.z; c.position.set(x, u.y, z); }
   lightT -= dt; if (lightT <= 0 && focus) { lightT = .5; assignLights(focus); }
   if (focus) {
     G.tgrid.query(focus.x, focus.z, 60, k => { const f = 1 + Math.sin(t * 13 + k.ph) * .08 + Math.sin(t * 23 + k.ph * 2) * .06; k.f.scale.set(.55 * k.big * (2 - f), 1.05 * k.big * f, 1); });

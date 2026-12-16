@@ -2,7 +2,7 @@
 import { G, RANKS } from './state.js';
 import { HALF, FORTS, SITES, OUTPOSTS, H, PI } from './util.js';
 import { mapCanvas } from './world.js';
-import { objectiveTarget, MISSION_LIST } from './mission.js';
+import { objectiveTarget, MISSION_LIST, advMarkers } from './mission.js';
 import { mountHorse } from './actors.js';
 import { toast } from './hud.js';
 
@@ -33,6 +33,8 @@ function draw() {
   for (const o of OUTPOSTS) { const [px, py] = P(o.x, o.z), own = G.progress.outposts.includes(o.id); x.fillStyle = own ? '#ff8a1e' : '#c0392b'; x.fillRect(px - 4, py - 4, 8, 8); }
   for (const k of ['hub', 'khind', 'salher', 'jawali']) { const s = SITES[k], [px, py] = P(s.x, s.z); label(s.name, px, py + (k === 'hub' ? 18 : 4), '#d9d2c2'); }
   { const [px, py] = P(SITES.hub.x, SITES.hub.z); x.fillStyle = '#ffc46b'; x.beginPath(); x.moveTo(px, py - 7); x.lineTo(px + 7, py); x.lineTo(px + 5, py + 6); x.lineTo(px - 5, py + 6); x.lineTo(px - 7, py); x.fill(); }
+  for (const a of advMarkers()) { const [px, py] = P(a.x, a.z); x.fillStyle = '#ffc46b'; x.strokeStyle = '#140c04'; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 7, 0, PI * 2); x.fill(); x.stroke(); x.fillStyle = '#140c04'; x.font = 'bold 11px sans-serif'; x.textAlign = 'center'; x.fillText('!', px, py + 4); }
+  { const [px, py] = P(-205, 118); if (!(G.progress.adv || {}).tiger && G.progress.done >= 2) label('Kumbhe forest', px, py, '#e8a060'); }
   const t = objectiveTarget();
   if (t) { const [px, py] = P(t.x, t.z); x.strokeStyle = '#ff8a1e'; x.lineWidth = 3; x.beginPath(); x.arc(px, py, 11 + Math.sin(performance.now() / 200) * 2, 0, PI * 2); x.stroke(); }
   const p = G.player, [px, py] = P(p.pos.x, p.pos.z);
@@ -52,7 +54,7 @@ function draw() {
     b.onclick = () => { if (G.player.riding) mountHorse(false); G.player.pos.set(tx, H(tx, tz), tz); if (G.horse) G.horse.rig.root.visible = false; toggleMap(false); toast('Arrived: ' + name, 'good'); };
     list.appendChild(b);
   }
-  $('mapRank').textContent = `${RANKS[done]} · Izzat ${G.izzat} · Missions ${done}/7 · Outposts ${G.progress.outposts.length}/${OUTPOSTS.length}`;
+  $('mapRank').textContent = `${RANKS[done]} · Izzat ${G.izzat} · Missions ${done}/8 · Outposts ${G.progress.outposts.length}/${OUTPOSTS.length}`;
 }
 export function initMap() {
   $('mapClose').onclick = () => toggleMap(false);

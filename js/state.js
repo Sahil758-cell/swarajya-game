@@ -18,14 +18,15 @@ export const G = {
   noises: [], world: {}, hooks: {},
   attackTokens: 0, slowmo: 0,
   touchMode: false, touchMove: { x: 0, y: 0 },
+  tod: 20.5,             // time of day in hours
 };
-export const RANKS = ['Mavala', 'Naik', 'Havaldar', 'Jumledar', 'Hazari', 'Panch-Hazari', 'Sarnobat', 'Sarsenapati'];
+export const RANKS = ['Mavala', 'Naik', 'Havaldar', 'Jumledar', 'Subhedar', 'Hazari', 'Panch-Hazari', 'Sarnobat', 'Sarsenapati'];
 export function saveProgress() {
-  G.progress.izzat = G.izzat;
+  G.progress.izzat = G.izzat; G.progress.tod = G.tod; G.progress.v = 2;
   try { localStorage.setItem('swarajya-save', JSON.stringify(G.progress)); } catch (e) { }
 }
 export function loadProgress() {
-  try { const s = JSON.parse(localStorage.getItem('swarajya-save') || 'null'); if (s && typeof s.done === 'number') { Object.assign(G.progress, s); G.izzat = s.izzat || 0; return true; } } catch (e) { }
+  try { const s = JSON.parse(localStorage.getItem('swarajya-save') || 'null'); if (s && typeof s.done === 'number') { if (!s.v) { if (s.done >= 2) s.done++; s.v = 2; } Object.assign(G.progress, s); G.izzat = s.izzat || 0; if (typeof s.tod === 'number') G.tod = s.tod; return true; } } catch (e) { }
   return false;
 }
 export function resetProgress() {

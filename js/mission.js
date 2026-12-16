@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { G, RANKS, saveProgress } from './state.js';
 import { PI, TAU, clamp, lerp, sstep, wrap, rng, H, FORT, FORTS, SITES, OUTPOSTS, KHIND, gatePoint } from './util.js';
 import { MAT, setBeacon, flagPole } from './world.js';
-import { makeRig, animateRig, LOOKS } from './chars.js';
-import { createPlayer, makeGuard, clearGuards, createAlly, clearAllies, alertGuard, kill, flatDist, ensureHorse, mountHorse, removeEntity } from './actors.js';
+import { makeRig, animateRig, LOOKS, makeCow, animateCow } from './chars.js';
+import { los } from './world.js';
+import { createPlayer, makeGuard, clearGuards, createAlly, clearAllies, alertGuard, kill, flatDist, ensureHorse, mountHorse, removeEntity, makeBeast } from './actors.js';
 import { sfx, musicLevel } from './audio.js';
 import { toast, addIzzat, subtitle } from './hud.js';
 
@@ -82,7 +83,7 @@ function makeNpc(look, x, z, yaw = 0, name = '') {
   const n = { rig, pos: new THREE.Vector3(x, H(x, z), z), yaw, name, home: [x, z], wander: 0 };
   G.npcs.push(n); return n;
 }
-function removeNpc(n) { G.scene.remove(n.rig.root); G.npcs.splice(G.npcs.indexOf(n), 1); }
+function removeNpc(n) { G.scene.remove(n.rig.root); const i = G.npcs.indexOf(n); if (i >= 0) G.npcs.splice(i, 1); }
 function updateNpcs(dt) {
   for (const n of G.npcs) {
     let sp = 0;
@@ -92,7 +93,8 @@ function updateNpcs(dt) {
       if (n.goal) { const dx = n.goal[0] - n.pos.x, dz = n.goal[1] - n.pos.z, d = Math.hypot(dx, dz); if (d > .4) { sp = 1.2; n.pos.x += dx / d * sp * dt; n.pos.z += dz / d * sp * dt; n.pos.y = H(n.pos.x, n.pos.z); n.yaw = Math.atan2(dx, dz); } }
     }
     n.rig.root.visible = flatDist(n.pos, P().pos) < 150;
-    animateRig(n.rig, { speed: sp }, dt); n.rig.root.position.copy(n.pos); n.rig.root.rotation.y = n.yaw;
+    if (n.runTo) { const dx = n.runTo[0] - n.pos.x, dz = n.runTo[1] - n.pos.z, d = Math.hypot(dx, dz); if (d > 3) { sp = 6; n.pos.x += dx / d * sp * dt; n.pos.z += dz / d * sp * dt; n.pos.y = H(n.pos.x, n.pos.z); n.yaw = Math.atan2(dx, dz); } }
+    animateRig(n.rig, Object.assign({ speed: sp }, sp ? {} : n.pose || {}), dt); n.rig.root.position.copy(n.pos); n.rig.root.rotation.y = n.yaw;
   }
 }
 
@@ -183,7 +185,7 @@ function spawn(defs, tag, fac) { defs.forEach((d, i) => { d.tag = tag; if (fac &
 const MISSIONS = [
   // -------------------------------------------------- 1. TORNA
   {
-    id: 'torna', title: 'Torna by Moonlight', year: 1646, place: 'Torna', rank: 1, bell: true, stealthy: true, keepDead: true,
+    id: 'torna', title: 'Torna by Moonlight', year: 1646, place: 'Torna', rank: 1, time: 22.5, bell: true, stealthy: true, keepDead: true,
     giver: { name: 'Aaba', look: LOOKS.aaba, at: () => ({ x: SITES.hub.x + 1, z: SITES.hub.z + 2.5 }), hub: true },
     brief: [
       ['Aaba', 'Raje\'s orders, Raghoji. Torna must fly the bhagwa before sunrise.'],
@@ -225,14 +227,66 @@ const MISSIONS = [
     outro: ['torna', [['Mavale', 'Har Har Mahadev!'], ['', 'By sunrise the bhagwa flies over Torna. Raje names it Prachandagad, the mighty fort.'], ['', 'Gold found in its walls will pay for a new capital: Rajgad.']]],
     reward: () => { G.progress.horse = true; return 'Raje gifts you a horse. Press H to call it anywhere in free roam.'; },
   },
+  // -------------------------------------------------- 2. PRATAPGAD
+  {
+    id: 'pratapgad', title: 'The Tiger\'s Claws', year: 1659, place: 'Pratapgad', rank: 2, time: 14.5, stealthy: true,
+    giver: { name: 'Moropant Pingle', look: LOOKS.ally(1), at: () => ({ x: 372, z: -28 }) },
+    brief: [
+      ['Moropant Pingle', 'Afzal Khan has marched here with a huge army to crush Raje. Now he asks to meet him alone, below Pratapgad.'],
+      ['Moropant Pingle', 'Raje knows the Khan\'s tricks. He goes wearing armour under his clothes, with the vaghnakh, the tiger claws, hidden in his fist.'],
+      ['Moropant Pingle', 'Our men hide all over this jungle. When the cannon on Pratapgad fires, we fall on the Khan\'s camp below.'],
+      ['Moropant Pingle', 'Until then, take your bow and silence their sentries one by one. Nobody must raise the alarm early.'],
+    ],
+    bonuses: [{ id: 'sentries', text: 'Silence 3 sentries before the signal', pts: 150 }],
+    camp: { x: 405, z: -78 },
+    setup(cp) {
+      const c = this.camp;
+      hero('Moropant Pingle', LOOKS.ally(1), 380, -40, { mode: 'hold', holdPos: [380, -40], hp: 400 });
+      for (let i = 0; i < 8; i++) { const x = 368 + (i % 4) * 6, z = -36 - Math.floor(i / 4) * 6; createAlly('Mavala', i + 2, x, z, { extra: true, mode: 'hold', holdPos: [x, z], hp: 110 }); }
+      const defs = []; let id = 1100;
+      for (let i = 0; i < 4; i++) { const a = -.6 + i * .5; const [x, z] = arc(c.x, c.z, a + PI, 24); defs.push({ id: id++, type: i % 2 ? 'spear' : 'sword', wps: [[x, z]], yaw: a + PI, sentry: true }); }
+      for (let i = 0; i < 10; i++) { const a = i / 10 * TAU, r = 6 + (i % 3) * 5; defs.push({ id: id++, type: i % 3 === 2 ? 'spear' : 'sword', torch: i % 4 === 0, wps: [arc(c.x, c.z, a, r), arc(c.x, c.z, a + .6, r + 2)] }); }
+      defs.push({ id: id++, type: 'officer', name: 'Khan\'s commander', wps: [[c.x + 2, c.z - 3]], yaw: 0 }, { id: id++, type: 'officer', name: 'Camp captain', wps: [[c.x - 4, c.z + 4]], yaw: 1 });
+      spawn(defs, 'm', 'adil');
+      for (const g of G.guards) if (g.tag === 'm' && g.gid < 1104) g.sentry = true;
+      if (cp >= 2) this.charge();
+    },
+    charge() {
+      for (const a of G.allies) if (a.extra) a.mode = 'assault';
+      for (const g of alive('m')) { alertGuard(g, P()); g.relentless = true; }
+    },
+    stages: [
+      { text: 'Hide in the jungle with Moropant\'s men and crouch', at: () => ({ x: 378, z: -42 }), update: () => near(378, -42, 9) && P().crouch },
+      {
+        text: 'Silence the sentries quietly while you wait for the signal', cp: true, at: () => MISSIONS[1].camp,
+        enter() { G.mission.data.t = 0; G.mission.data.line = 0; },
+        update(dt) {
+          const D = G.mission.data; D.t += dt;
+          const L = [[8, '', 'Below the fort, in a fine tent, Afzal Khan opens his arms to embrace Raje...'], [17, '', '...and stabs at his back with a hidden dagger!'], [25, '', 'The armour holds. Raje strikes with the vaghnakh and tears into the giant Khan.'], [34, '', 'Boom! The cannon on Pratapgad. That is the signal!']];
+          while (D.line < L.length && D.t >= L[D.line][0]) { const [, who, txt] = L[D.line++]; subtitle(who, txt, 6); if (D.line === 4) sfx.cannon(); }
+          G.objText = `Silence the sentries quietly while you wait for the signal (${G.guards.filter(g => g.sentry && g.dead).length}/4 sentries down)`;
+          const spotted = alive('m').some(g => g.state === 'chase');
+          if (spotted && D.t < 34) { failBonus('sentries'); subtitle('Moropant Pingle', 'They have seen us! Attack now!', 3); return true; }
+          if (D.t >= 36) { if (G.guards.filter(g => g.sentry && g.dead).length < 3) failBonus('sentries'); return true; }
+          return false;
+        }
+      },
+      {
+        text: 'Destroy Afzal Khan\'s camp', cp: true, at: () => MISSIONS[1].camp,
+        enter() { MISSIONS[1].charge(); subtitle('Moropant Pingle', 'Har Har Mahadev! Jai Bhavani!', 3); sfx.horn(); },
+        update() { G.objText = `Destroy Afzal Khan's camp (${alive('m').length} enemies left)`; return alive('m').length === 0; }
+      },
+    ],
+    outro: ['pratapgad', [['', 'Afzal Khan is dead, and his great camp below Pratapgad is broken.'], ['', 'All over the Sahyadri, the story spreads: the young Raje defeated a giant with tiger claws.']]],
+  },
   // -------------------------------------------------- 2. JAWALI AMBUSH
   {
-    id: 'jawali', title: 'Ambush in the Jawali Jungle', year: 1659, place: 'Jawali jungle', rank: 2, stealthy: true,
+    id: 'jawali', title: 'Ambush in the Jawali Jungle', year: 1659, place: 'Jawali jungle', rank: 3, time: 4.6, stealthy: true,
     giver: { name: 'Netaji Palkar', look: LOOKS.ally(3), at: () => ({ x: 252, z: 128 }) },
     brief: [
-      ['Netaji Palkar', 'Afzal Khan\'s army has come for Raje. His supply column marches through Jawali tonight.'],
+      ['Netaji Palkar', 'Afzal Khan is dead, but what is left of his army is fleeing through Jawali before dawn, with their supply carts.'],
       ['Netaji Palkar', 'My men hide on the slope above the road. Join them and wait for the column to reach the narrow bend.'],
-      ['Netaji Palkar', 'Strike first, and we will fall on them like the monsoon. The sardar must not escape to warn the Khan.'],
+      ['Netaji Palkar', 'Strike first, and we will fall on them like the monsoon. Their sardar must not escape to Bijapur.'],
     ],
     bonuses: [{ id: 'unseen', text: 'Strike before they see you', pts: 150 }],
     killZone: { x: 282, z: 72 },
@@ -269,10 +323,10 @@ const MISSIONS = [
     stages: [
       { text: 'Join Netaji\'s men on the slope above the road and crouch', at: () => ({ x: 280, z: 90 }), update: () => near(280, 90, 9) && P().crouch },
       {
-        text: 'Wait for the column to reach the bend, then strike first', cp: true, at: () => MISSIONS[1].killZone,
-        enter() { MISSIONS[1].column(); toast('The column is coming. Stay low.', 'good'); },
+        text: 'Wait for the column to reach the bend, then strike first', cp: true, at: () => MISSIONS[2].killZone,
+        enter() { MISSIONS[2].column(); toast('The column is coming. Stay low.', 'good'); },
         update() {
-          const D = G.mission.data, s = D.sardar, kz = MISSIONS[1].killZone;
+          const D = G.mission.data, s = D.sardar, kz = MISSIONS[2].killZone;
           if (!D.hinted && s && flatDist(s.pos, kz) < 22) { D.hinted = true; toast('Now! Strike!', 'good'); sfx.horn(); }
           const spotted = alive('m').some(g => g.state === 'chase'), struck = G.guards.some(g => g.tag === 'm' && (g.dead || g.hitT > 0));
           if (spotted && !struck) failBonus('unseen');
@@ -287,7 +341,7 @@ const MISSIONS = [
         }
       },
       {
-        text: 'Defeat the column. The sardar is running for Pratapgad: catch him!', at: () => { const s = G.mission.data.sardar; return s && !s.dead ? s.pos : MISSIONS[1].killZone; },
+        text: 'Defeat the column. The sardar is running for Pratapgad: catch him!', at: () => { const s = G.mission.data.sardar; return s && !s.dead ? s.pos : MISSIONS[2].killZone; },
         update() {
           const s = G.mission.data.sardar;
           if (s && !s.dead && s.flee) { s.state = 'patrol'; s.detect = 0; if (flatDist(s.pos, P().pos) < 3) { s.flee = false; alertGuard(s, P()); s.march = null; } }
@@ -295,12 +349,12 @@ const MISSIONS = [
         }
       },
     ],
-    hooks: { marchEnd(g) { if (g === G.mission.data.sardar && !g.dead) failMission('The sardar escaped to warn Afzal Khan.'); } },
-    outro: ['jawali', [['', 'The supply column is destroyed. Afzal Khan\'s army goes hungry in the jungle.'], ['', 'Days later, at the foot of Pratapgad, Raje faces Afzal Khan himself, and wins.']]],
+    hooks: { marchEnd(g) { if (g === G.mission.data.sardar && !g.dead) failMission('The sardar escaped to Bijapur with the news.'); } },
+    outro: ['jawali', [['', 'The last of Afzal Khan\'s army is destroyed in the Jawali jungle.'], ['', 'Its horses, guns and treasure now serve Swarajya.']]],
   },
   // -------------------------------------------------- 3. PAVAN KHIND
   {
-    id: 'khind', title: 'The Pass of Ghod Khind', year: 1660, place: 'Pavan Khind', rank: 3,
+    id: 'khind', title: 'The Pass of Ghod Khind', year: 1660, place: 'Pavan Khind', rank: 4, time: 21,
     giver: { name: 'Baji Prabhu Deshpande', look: LOOKS.baji, at: () => ({ x: -300, z: -246 }) },
     brief: [
       ['Baji Prabhu', 'Raje has broken out of the siege of Panhala. He rides for Vishalgad tonight.'],
@@ -322,7 +376,7 @@ const MISSIONS = [
         text: 'Hold the khind until the cannon signal', cp: true, at: () => ({ x: KHIND.ax + 20, z: KHIND.az }),
         enter() { G.mission.data.t = 0; G.mission.data.wave = 0; sfx.drums(); },
         update(dt) {
-          const D = G.mission.data, W = MISSIONS[2].waves;
+          const D = G.mission.data, W = MISSIONS[3].waves;
           D.t += dt;
           const left = Math.max(0, 170 - D.t);
           G.objText = `Hold the khind until the cannon signal · ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`;
@@ -342,7 +396,7 @@ const MISSIONS = [
   },
   // -------------------------------------------------- 4. LAL MAHAL
   {
-    id: 'lalmahal', title: 'Night Raid on Lal Mahal', year: 1663, place: 'Lal Mahal, Pune', rank: 4, bell: true, stealthy: true, keepDead: true,
+    id: 'lalmahal', title: 'Night Raid on Lal Mahal', year: 1663, place: 'Lal Mahal, Pune', rank: 5, time: 1, bell: true, stealthy: true, keepDead: true,
     giver: { name: 'Bahirji Naik', look: LOOKS.ally(1), at: () => ({ x: 190, z: 372 }) },
     brief: [
       ['Bahirji Naik', 'Shaista Khan has taken Raje\'s own childhood home, Lal Mahal, and fills Pune with his army.'],
@@ -379,7 +433,7 @@ const MISSIONS = [
       { text: 'Break into the haveli', cp: true, at: () => G.world.haveliDoor, update: () => holdUse('haveli', G.world.haveliDoor.x, G.world.haveliDoor.z, 2.2, 3, ['Break in', 'Breaking in…'], 7) },
       {
         text: 'Escape! Get out of the camp', cp: true, at: () => ({ x: 105, z: 335 }),
-        enter() { subtitle('', 'Shaista Khan escapes through a window, wounded by Raje\'s sword. The camp wakes in panic!', 5); sfx.drums(); if (!G.mission.data.escaped) MISSIONS[3].escape(); },
+        enter() { subtitle('', 'Shaista Khan escapes through a window, wounded by Raje\'s sword. The camp wakes in panic!', 5); sfx.drums(); if (!G.mission.data.escaped) MISSIONS[4].escape(); },
         update: () => flatDist(P().pos, SITES.pune) > 175,
       },
     ],
@@ -391,7 +445,7 @@ const MISSIONS = [
   },
   // -------------------------------------------------- 5. SINHAGAD
   {
-    id: 'sinhagad', title: 'The Lion of Sinhagad', year: 1670, place: 'Sinhagad', rank: 5, keepDead: true,
+    id: 'sinhagad', title: 'The Lion of Sinhagad', year: 1670, place: 'Sinhagad', rank: 6, time: 2.5, keepDead: true,
     giver: { name: 'Tanaji Malusare', look: LOOKS.tanaji, at: () => { const f = FORT.sinhagad, a = -1.67, r = f.rp + f.cliffW + 14; return { x: f.x + Math.sin(a) * r, z: f.z + Math.cos(a) * r }; } },
     brief: [
       ['Tanaji Malusare', 'Kondhana must be ours again. Udaybhan Rathod holds it for the Mughals.'],
@@ -423,7 +477,7 @@ const MISSIONS = [
       { text: 'Fight through the fort', cp: true, at: () => FORT.sinhagad, enter() { for (const g of alive('m')) { alertGuard(g, P()); g.relentless = true; } subtitle('Tanaji Malusare', 'Har Har Mahadev!', 3); }, update: () => alive('m').length <= 2 },
       {
         text: 'Defeat Udaybhan Rathod', cp: true, at: () => FORT.sinhagad,
-        enter() { MISSIONS[4].boss(); subtitle('Udaybhan', 'Who dares climb my fort?', 3); },
+        enter() { MISSIONS[5].boss(); subtitle('Udaybhan', 'Who dares climb my fort?', 3); },
         update() {
           const D = G.mission.data, b = alive('boss')[0];
           if (b && b.hp <= 8 && !D.fell) {
@@ -440,7 +494,7 @@ const MISSIONS = [
   },
   // -------------------------------------------------- 6. SALHER
   {
-    id: 'salher', title: 'The Battle of Salher', year: 1672, place: 'Salher', rank: 6,
+    id: 'salher', title: 'The Battle of Salher', year: 1672, place: 'Salher', rank: 7, time: 9.5,
     giver: { name: 'Prataprao Gujar', look: LOOKS.ally(5), at: () => ({ x: 70, z: -376 }) },
     brief: [
       ['Prataprao Gujar', 'The Mughals have sent a great army to the plain below Salher.'],
@@ -471,11 +525,11 @@ const MISSIONS = [
       { text: 'Join Prataprao\'s army at the north edge of the plain', at: () => ({ x: 70, z: -388 }), update: () => near(70, -388, 9) },
       {
         text: 'Defeat the three Mughal commanders', cp: true, at: () => { const c = G.guards.find(g => g.cmd && !g.dead); return c ? c.pos : SITES.salher; },
-        enter() { MISSIONS[5].charge(); subtitle('Prataprao Gujar', 'Charge! Har Har Mahadev!', 3); sfx.horn(); },
+        enter() { MISSIONS[6].charge(); subtitle('Prataprao Gujar', 'Charge! Har Har Mahadev!', 3); sfx.horn(); },
         update() {
           const D = G.mission.data, cmdsDead = G.guards.filter(g => g.cmd && g.dead).length;
           G.objText = `Defeat the three Mughal commanders (${cmdsDead}/3)`;
-          if (D.wave < 3 && (cmdsDead >= D.wave || alive('m').length < 4)) MISSIONS[5].wave();
+          if (D.wave < 3 && (cmdsDead >= D.wave || alive('m').length < 4)) MISSIONS[6].wave();
           return cmdsDead >= 3 && D.wave >= 3;
         }
       },
@@ -485,7 +539,7 @@ const MISSIONS = [
   },
   // -------------------------------------------------- 7. RAIGAD
   {
-    id: 'raigad', title: 'Dawn over Raigad', year: 1674, place: 'Raigad', rank: 7,
+    id: 'raigad', title: 'Dawn over Raigad', year: 1674, place: 'Raigad', rank: 8, time: 3.6, timeRate: .022,
     giver: { name: 'Hambirrao Mohite', look: LOOKS.ally(6), at: () => gatePoint(FORT.raigad, -5) },
     brief: [
       ['Hambirrao Mohite', 'In three days Raje will be crowned Chhatrapati here at Raigad. Every eye in Hindustan watches.'],
@@ -554,10 +608,12 @@ function cleanupMission() {
   G.hooks.marchEnd = null; G.hooks.guardDown = null; G.hooks.mAlarm = null;
 }
 function startMission(def, cp = 0, dead = []) {
+  abandonAdventure();
   cleanupMission();
   const first = !G.mission || G.mission.def !== def;
   G.mission = G.mission && G.mission.def === def ? Object.assign(G.mission, { stage: cp, data: { dead: def.keepDead ? dead : [] } }) : { def, stage: cp, cp, data: { dead: [] }, bonus: Object.fromEntries((def.bonuses || []).map(b => [b.id, { ...b, state: 'ok' }])), saved: null };
   G.bell = !!def.bell; G.alarm = false; $('alarm').style.display = 'none';
+  if (def.time !== undefined) G.tod = def.time;
   if (first) { G.stats = { silent: 0, kills: 0, parries: 0, stones: 0, lostAllies: 0 }; G.mission.startIzzat = G.izzat; G.mission.time = 0; }
   if (P().riding) mountHorse(false);
   if (G.horse) G.horse.rig.root.visible = false;
@@ -632,7 +688,7 @@ function winMission() {
   for (const b of Object.values(m.bonus)) if (b.state === 'done') addIzzat(b.pts, b.text);
   for (const g of G.guards) if (!g.dead && g.tag && !g.tag.startsWith('o:')) { g.stun = 99; g.atk = null; }
   sfx.win();
-  const [site, lines] = def.outro, c = site === 'torna' ? FORT.torna : site === 'sinhagad' ? FORT.sinhagad : site === 'raigad' ? FORT.raigad : site === 'pune' ? SITES.pune : site === 'khind' ? G.world.khindLine : site === 'jawali' ? MISSIONS[1].killZone : SITES[site];
+  const [site, lines] = def.outro, c = site === 'torna' ? FORT.torna : site === 'sinhagad' ? FORT.sinhagad : site === 'raigad' ? FORT.raigad : site === 'pune' ? SITES.pune : site === 'khind' ? G.world.khindLine : site === 'jawali' ? MISSIONS[2].killZone : site === 'pratapgad' ? MISSIONS[1].camp : SITES[site];
   setTimeout(() => orbitShot(c.x, c.z, lines, () => showRankUp()), 900);
 }
 function showRankUp() {
@@ -667,6 +723,7 @@ export function enterFreeRoam() {
   if (G.progress.done >= 1) FORT.torna.gateState = 'open';
   spawnOutposts();
   placeGiver();
+  placeAdvGivers();
 }
 function capturedFort(id) { const i = MISSIONS.findIndex(m => m.id === id); return i >= 0 && G.progress.done > i; }
 function spawnOutposts() {
@@ -701,6 +758,7 @@ function updateOutposts() {
 export function respawnFree() {
   $('dead').style.display = 'none';
   if (G.mission) abandonMission();
+  abandonAdventure();
   const h = SITES.hub;
   createPlayer(h.x + 3, h.z + 7, PI);
   G.izzat = Math.max(0, G.izzat - 30); $('izzat').textContent = G.izzat;
@@ -711,13 +769,14 @@ export function respawnFree() {
 export function startGame(fresh) {
   clearGuards(); clearAllies();
   for (const n of [...G.npcs]) removeNpc(n);
+  adv = null; raid = null; advNpcs = []; for (const t of G.targets || []) G.scene.remove(t.m); G.targets = [];
   const h = SITES.hub;
   createPlayer(h.x + 3, h.z + 8, PI);
   G.cam.yaw = P().yaw; G.cam.pitch = .3;
   // villagers and Aaba at the chowk
   G.world.aaba = makeNpc(LOOKS.aaba, h.x + 1, h.z + 2.5, 1, 'Aaba');
   for (let i = 0; i < 5; i++) { const n = makeNpc(LOOKS.villager(i), h.x + [-10, 9, -4, 14, -14][i], h.z + [4, -4, -10, 8, -2][i], i, 'Villager'); n.villager = true; }
-  makePickups();
+  makePickups(); makeVillageLife();
   $('izzat').textContent = G.izzat;
   if (G.progress.horse) { const s = G.world.stable; ensureHorse(s.x, s.z); }
   enterFreeRoam();
@@ -776,13 +835,16 @@ export function updateMission(dt) {
     }
     const aaba = G.world.aaba;
     if (aaba && (!giver || giver.name !== 'Aaba') && tapUse(aaba.pos.x, aaba.pos.z, 3, 'Talk to Aaba')) {
-      startTalk(aaba, [['Aaba', next ? `Raje needs you at ${next.place}. ${next.giver.name} is waiting. Follow the saffron light.` : 'All of Swarajya sings of you, Sarsenapati.'], ['Aaba', G.touchMode ? 'Tap Map to see the whole land, and Horse to call your horse.' : 'Press M for the map. Press H to call your horse, once Raje has given you one.']]);
+      startTalk(aaba, [['Aaba', next ? `Raje needs you at ${next.place}. ${next.giver.name} is waiting. Follow the saffron light.` : 'All of Swarajya sings of you, Sarsenapati.'], ['Aaba', 'Villagers with a ! over their heads need your help too: contests, hunts and rescues. And watch the roads for bandits.'], ['Aaba', G.touchMode ? 'Tap Map to see the whole land, and Horse to call your horse.' : 'Press M for the map. Press H to call your horse, once Raje has given you one.']]);
     }
     // rest at home
     const home = { x: SITES.hub.x - 14, z: SITES.hub.z - 7.6 };
-    if (tapUse(home.x, home.z, 2.2, 'Rest at home (full health, save)')) { P().hp = 100; P().stones = Math.max(P().stones, 6); P().arrows = Math.max(P().arrows, 12); saveProgress(); sfx.checkpoint(); toast('Rested. Progress saved.', 'good'); }
+    const dayNow = G.tod > 6 && G.tod < 18;
+    if (tapUse(home.x, home.z, 2.2, `Rest at home: heal, save and sleep until ${dayNow ? 'night' : 'morning'}`)) { G.tod = dayNow ? 20.5 : 7; P().hp = 100; P().stones = Math.max(P().stones, 6); P().arrows = Math.max(P().arrows, 12); saveProgress(); sfx.checkpoint(); toast(`You slept until ${dayNow ? 'night' : 'morning'}. Progress saved.`, 'good'); }
     updateOutposts();
+    updateAdventures(dt);
   }
+  updateVillageLife(dt);
   // horse
   const h = G.horse;
   if (h && h.rig.root.visible && !P().riding && flatDist(h.pos, P().pos) < 2.6 && !promptText) { prompt('E · Ride the horse'); if (G.pressed.KeyE) mountHorse(true); }
@@ -804,6 +866,243 @@ export function updateMission(dt) {
 export function objectiveTarget() {
   const m = G.mission;
   if (m) return m.def.stages[m.stage]?.at?.();
+  const t = advTarget(); if (t) return t;
   return giver ? giver.pos : null;
 }
 export function bonusList() { return G.mission ? Object.values(G.mission.bonus) : []; }
+
+// ======================================================================
+// SIDE ADVENTURES: contests, rides, hunts, rescues and roadside raids
+// ======================================================================
+const ADV_LOOKS = {
+  bahirji: { cloth: 0x4a3a2a, pants: 0xcfc5ad, pagadi: 0x7a1f1f, sash: 0xd4a02a, weapon: 'talwar', beard: 'full', scale: 1.02 },
+  harkara: { cloth: 0xe8dcc0, pants: 0xddd2b8, pagadi: 0xff8a1e, sash: 0xff8a1e, weapon: 'talwar', beard: true },
+  ganpat: { cloth: 0x9a6a4a, pants: 0xd8cfb8, pagadi: 0xffffff, sash: 0x7a1f1f, beard: 'full', scale: .96 },
+  sakhu: { cloth: 0x8a2a4a, pants: 0x8a2a4a, pagadi: 0x8a2a4a, sash: 0xd4a02a, scale: .92 },
+  trader: { cloth: 0xe0d0a0, pants: 0xd8cfb8, pagadi: 0xe8c040, sash: 0x7a1f1f, beard: 'full' },
+  captive: { cloth: 0xc4b08a, pants: 0xd8cfb8, pagadi: 0xffffff, sash: 0x7a1f1f, beard: true },
+};
+let advNpcs = [], adv = null, cows = [], greetT = 0, banditT = 160, lastBellHour = -1;
+const A = () => (G.progress.adv = G.progress.adv || {});
+function bangTex() {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  x.fillStyle = 'rgba(20,12,4,.8)'; x.beginPath(); x.arc(32, 32, 28, 0, TAU); x.fill();
+  x.strokeStyle = '#ffc46b'; x.lineWidth = 4; x.stroke();
+  x.fillStyle = '#ffc46b'; x.font = 'bold 42px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('!', 32, 34);
+  return new THREE.CanvasTexture(c);
+}
+let BANG = null;
+const ADVS = [
+  {
+    id: 'archery', title: 'Bahirji\'s archery contest', who: 'Bahirji Naik', look: 'bahirji', off: [18, 10], need: () => G.progress.done >= 1,
+    talk: [['Bahirji Naik', 'Ha! So you are the one who took Torna. Let us see how good your eye is.'], ['Bahirji Naik', 'Five straw targets, some of them moving. You get 45 seconds and 10 arrows. Hit four and my own war bow is yours.']],
+    start(a) {
+      const g = a.npc.pos; a.shoot = { x: g.x + 1.5, z: g.z };
+      let ang = 0, best = -1;
+      for (let k = 0; k < 24 && best < 0; k++) {
+        const t = k / 24 * TAU; let ok = true;
+        for (const d of [14, 20, 26, 32, 38]) { const tx = a.shoot.x + Math.sin(t) * d, tz = a.shoot.z + Math.cos(t) * d; if (Math.abs(H(tx, tz) - H(a.shoot.x, a.shoot.z)) > 6 || !los(a.shoot.x, H(a.shoot.x, a.shoot.z) + 1.6, a.shoot.z, tx, H(tx, tz) + 1.2, tz)) { ok = false; break; } }
+        if (ok) { best = t; }
+      }
+      ang = best < 0 ? 0 : best; a.ang = ang;
+      G.targets = [];
+      const straw = new THREE.MeshLambertMaterial({ color: 0xd8b85a }), red = new THREE.MeshLambertMaterial({ color: 0xb2242a }), wood = new THREE.MeshLambertMaterial({ color: 0x5a3a22 });
+      [14, 20, 26, 32, 38].forEach((d, i) => {
+        const side = (i - 2) * 3.2, x = a.shoot.x + Math.sin(ang) * d + Math.cos(ang) * side, z = a.shoot.z + Math.cos(ang) * d - Math.sin(ang) * side;
+        const m = new THREE.Group(); const post = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 1.3, 5), wood); post.position.y = .65; m.add(post);
+        const disc = new THREE.Group(); disc.position.y = 1.25; m.add(disc);
+        const s = new THREE.Mesh(new THREE.CylinderGeometry(.5, .5, .16, 16), straw); s.rotation.x = PI / 2; disc.add(s);
+        const b = new THREE.Mesh(new THREE.CylinderGeometry(.18, .18, .17, 12), red); b.rotation.x = PI / 2; disc.add(b);
+        m.traverse(o => { if (o.isMesh) o.castShadow = true; });
+        m.position.set(x, H(x, z), z); m.rotation.y = ang + PI; G.scene.add(m);
+        G.targets.push({ isTarget: true, pos: new THREE.Vector3(x, H(x, z), z), base: [x, z], m, disc, dead: false, moving: i >= 3, ph: i });
+      });
+      a.time = 45; a.hits = 0; a.keepArrows = P().arrows; P().arrows = 10; a.started = false;
+      G.hooks.targetHit = t => { if (t.dead || !a.started) return; t.dead = true; a.hits++; sfx.thud(); toast(`Hit! ${a.hits}/5`, 'good'); };
+    },
+    at: a => a.started ? G.targets.find(t => !t.dead)?.pos : a.shoot,
+    update(a, dt) {
+      if (!a.started) { G.objText = 'Stand at the shooting mark next to Bahirji'; if (near(a.shoot.x, a.shoot.z, 3)) { a.started = true; subtitle('Bahirji Naik', 'Begin! Hold aim, and lead the moving ones.', 3); sfx.horn(); if (P().weapon !== 'bow') { P().weapon = 'bow'; } } return; }
+      a.time -= dt;
+      for (const t of G.targets) {
+        if (t.moving && !t.dead) { const s = Math.sin(G.clock * 1.4 + t.ph) * 4; t.pos.set(t.base[0] + Math.cos(a.ang) * s, t.pos.y, t.base[1] - Math.sin(a.ang) * s); t.m.position.x = t.pos.x; t.m.position.z = t.pos.z; }
+        if (t.dead) t.disc.rotation.x = lerp(t.disc.rotation.x, -PI / 2, .15);
+      }
+      G.objText = `Archery contest: ${a.hits}/5 hits, ${Math.ceil(a.time)} s, ${P().arrows} arrows left (need 4)`;
+      if (a.hits >= 4) return 'win';
+      if (a.time <= 0 || (P().arrows <= 0 && !G.arrows.length)) return 'fail';
+    },
+    win(a) { G.progress.bowUp = true; addIzzat(150, 'Archery contest won'); subtitle('Bahirji Naik', 'Shabaas! Take my war bow. Its arrows strike twice as hard.', 5); },
+    fail() { subtitle('Bahirji Naik', 'Not bad, but not good enough. Come back and try again.', 4); },
+    end(a) { for (const t of G.targets || []) G.scene.remove(t.m); G.targets = []; G.hooks.targetHit = null; P().arrows = Math.max(P().arrows, a.keepArrows || 12); },
+  },
+  {
+    id: 'letter', title: 'Raje\'s urgent letter', who: 'Harkara Mahadji', look: 'harkara', off: [10, -14], need: () => G.progress.horse,
+    talk: [['Harkara Mahadji', 'A letter from the Pune spies! The enemy moves tonight. It must reach Raje at Raigad before the sun moves a hand\'s width.'], ['Harkara Mahadji', 'My horse is lame. Take it and ride! Pass every signal fire on the road, or you will be too late.']],
+    start(a) {
+      const pts = [[-130, 80], [-150, -40], [-120, -150], [-108, -237], [-135.5, -297.9]];
+      a.rings = pts.map(([x, z], i) => {
+        const r = new THREE.Mesh(new THREE.TorusGeometry(3.2, .18, 8, 28), new THREE.MeshBasicMaterial({ color: i === pts.length - 1 ? 0xffd27a : 0xff8a1e, transparent: true, opacity: .85, fog: false }));
+        r.position.set(x, H(x, z) + 3.4, z); G.scene.add(r); return { x, z, r };
+      });
+      a.i = 0; a.time = 115;
+      if (!P().riding) { callHorseQuiet(); }
+    },
+    at: a => a.rings[a.i],
+    update(a, dt) {
+      a.time -= dt;
+      const r = a.rings[a.i]; r.r.rotation.y += dt;
+      for (const q of a.rings) q.r.lookAt(G.camera.position.x, q.r.position.y, G.camera.position.z);
+      G.objText = `Ride to Raigad: signal fire ${a.i + 1}/${a.rings.length} · ${Math.ceil(a.time)} s left`;
+      if (near(r.x, r.z, 7)) { G.scene.remove(r.r); a.i++; sfx.checkpoint(); a.time += a.i < a.rings.length ? 6 : 0; if (a.i >= a.rings.length) return 'win'; }
+      if (a.time <= 0) return 'fail';
+    },
+    win() { addIzzat(200, 'The letter reached Raje in time'); subtitle('', 'Raje reads the letter and smiles. Because of you, the army moves before the enemy does.', 5); },
+    fail() { subtitle('Harkara Mahadji', 'Too late... the enemy has moved. Come back to me and try again.', 4); },
+    end(a) { for (const q of a.rings || []) G.scene.remove(q.r); },
+  },
+  {
+    id: 'tiger', title: 'The man-eater of Kumbhe forest', who: 'Ganpat the shepherd', look: 'ganpat', off: [-18, 16], need: () => G.progress.done >= 2,
+    talk: [['Ganpat the shepherd', 'Raghoji, save us! A man-eating tiger lives in the Kumbhe forest, west of the village. It took my goats, and last week a woodcutter.'], ['Ganpat the shepherd', 'It is fast, and it pounces. Use your bow from far away, and roll aside when it leaps. Hunt it best by day.']],
+    start(a) { a.tiger = makeBeast(-205, 118, { hp: 14, name: 'Man-eater of Kumbhe', tag: 'adv' }); },
+    at: a => a.tiger.state === 'chase' ? null : { x: -205, z: 118 },
+    update(a) { G.objText = a.tiger.state === 'chase' ? 'Kill the man-eater! Roll (F) away from its pounce' : 'Hunt the man-eater in the Kumbhe forest'; if (a.tiger.dead) return 'win'; },
+    win() { addIzzat(250, 'The man-eater is dead'); subtitle('', 'The man-eater is dead. Ganpat\'s village can sleep again. They will sing of you for years.', 5); },
+    end(a) { if (a.tiger) setTimeout(() => { const i = G.guards.indexOf(a.tiger); if (i >= 0) { removeEntity(a.tiger); G.guards.splice(i, 1); } }, 20000); },
+  },
+  {
+    id: 'captive', title: 'Sakhubai\'s son', who: 'Sakhubai', look: 'sakhu', off: [-6, 13], need: () => G.progress.done >= 3,
+    talk: [['Sakhubai', 'Raghoji... the Khan\'s men took my son Tukaram. They keep him tied at the Koyna ford camp, to make him work for them.'], ['Sakhubai', 'If they see you coming, they may hurt him. Please, bring him home.']],
+    start(a) {
+      const o = OUTPOSTS[2]; a.o = o;
+      if (G.progress.outposts.includes(o.id)) { a.easy = true; }
+      const c = makeNpc(ADV_LOOKS.captive, o.x + 3.5, o.z - 1.5, PI, 'Tukaram'); c.pose = { crouch: true }; a.cap = c; advNpcs.push(c);
+    },
+    at: a => a.freed ? { x: SITES.hub.x - 6, z: SITES.hub.z + 13 } : a.cap.pos,
+    update(a) {
+      const c = a.cap;
+      if (!a.freed) {
+        const close = G.guards.filter(g => g.tag === 'o:' + a.o.id && !g.dead);
+        if (close.some(g => g.state === 'chase') && !a.warned) { a.warned = true; toast('They have seen you! Protect Tukaram!', 'bad'); }
+        G.objText = 'Free Tukaram from the Koyna ford camp';
+        if (close.length && near(c.pos.x, c.pos.z, 2.5)) { prompt(`Deal with the guards first (${close.length} left)`); return; }
+        if (holdUse('cap', c.pos.x, c.pos.z, 2.2, 2, ['Cut the ropes', 'Cutting the ropes…'], 6)) { a.freed = true; c.pose = null; c.runTo = [SITES.hub.x - 4, SITES.hub.z + 12]; subtitle('Tukaram', 'Raghoji! I will run home to my mother. Jai Bhavani!', 4); addIzzat(60, 'Tukaram freed'); }
+        return;
+      }
+      const h = SITES.hub;
+      G.objText = 'Tukaram is running home. Meet Sakhubai in the village';
+      if (near(h.x - 6, h.z + 13, 4)) return 'win';
+    },
+    win() { addIzzat(150, 'Tukaram is home'); subtitle('Sakhubai', 'My son! Raghoji, may Bhavani Mata always protect you.', 5); },
+    end(a) { if (a.cap) { removeNpc(a.cap); advNpcs = advNpcs.filter(n => n !== a.cap); } },
+  },
+];
+function callHorseQuiet() { if (G.progress.horse && !G.horse?.rig.root.visible) { G.pressed.KeyH = true; } }
+function placeAdvGivers() {
+  for (const n of advNpcs) if (n.advGiver) removeNpc(n);
+  advNpcs = advNpcs.filter(n => !n.advGiver);
+  BANG = BANG || bangTex();
+  const h = SITES.hub;
+  for (const d of ADVS) {
+    if (A()[d.id] || !d.need()) continue;
+    const n = makeNpc(ADV_LOOKS[d.look], h.x + d.off[0], h.z + d.off[1], Math.atan2(-d.off[0], -d.off[1]), d.who);
+    n.advGiver = d; advNpcs.push(n);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: BANG, depthTest: false, transparent: true, fog: false })); s.scale.set(.55, .55, 1); s.position.y = 2.45; n.rig.root.add(s); n.bang = s;
+  }
+}
+function makeVillageLife() {
+  for (const c of cows) G.scene.remove(c.rig.root); cows = [];
+  const h = SITES.hub;
+  for (let i = 0; i < 5; i++) {
+    const rig = makeCow(i), x = h.x - 22 + i * 4, z = h.z + 22 + (i % 2) * 5; G.scene.add(rig.root);
+    cows.push({ rig, pos: new THREE.Vector3(x, H(x, z), z), yaw: i, home: [x, z], t: i, goal: null });
+  }
+}
+function updateVillageLife(dt) {
+  const pp = P().pos, h = SITES.hub, nearHub = Math.hypot(pp.x - h.x, pp.z - h.z) < 140;
+  for (const c of cows) {
+    c.rig.root.visible = nearHub;
+    if (!nearHub) continue;
+    c.t -= dt; let sp = 0;
+    if (c.t <= 0) { c.t = 5 + Math.random() * 9; c.goal = Math.random() < .5 ? [c.home[0] + (Math.random() - .5) * 14, c.home[1] + (Math.random() - .5) * 14] : null; if (Math.random() < .08 && flatDist(c.pos, pp) < 25) sfx.moo(); }
+    if (c.goal) { const dx = c.goal[0] - c.pos.x, dz = c.goal[1] - c.pos.z, d = Math.hypot(dx, dz); if (d > .5) { sp = .7; c.pos.x += dx / d * sp * dt; c.pos.z += dz / d * sp * dt; c.yaw = lerpYaw(c.yaw, Math.atan2(dx, dz), dt * 3); } else c.goal = null; }
+    c.pos.y = H(c.pos.x, c.pos.z);
+    animateCow(c.rig, sp, dt, !c.goal); c.rig.root.position.copy(c.pos); c.rig.root.rotation.y = c.yaw;
+  }
+  // villagers greet you
+  greetT -= dt;
+  if (greetT <= 0 && G.mode === 'play') for (const n of G.npcs) {
+    if (!n.villager || flatDist(n.pos, pp) > 3) continue;
+    const lines = G.progress.done >= 3 ? ['Jai Bhavani, ' + RANKS[G.progress.done] + '!', 'Ram Ram, Raghoji! The whole village is proud of you.', 'Har Har Mahadev!', 'Our sons want to be mavale like you.'] : ['Ram Ram, Raghoji.', 'Jai Bhavani!', 'May Khandoba keep you safe.', 'The rains were good this year.'];
+    subtitle('Villager', lines[Math.floor(Math.random() * lines.length)], 2.5); greetT = 14; break;
+  }
+  // temple bell at sunrise and sunset
+  const hr = Math.floor(G.tod);
+  if ((hr === 6 || hr === 18) && lastBellHour !== hr && nearHub) { lastBellHour = hr; sfx.temple(); setTimeout(() => sfx.temple(), 900); toast(hr === 6 ? 'Morning aarti bells ring in the village' : 'Evening aarti bells ring in the village'); }
+  if (hr !== 6 && hr !== 18) lastBellHour = -1;
+}
+const lerpYaw = (a, b, k) => { let d = ((b - a + PI) % TAU + TAU) % TAU - PI; return a + d * Math.min(1, k); };
+function startAdv(d, npc) {
+  adv = { def: d, npc };
+  d.start(adv);
+  toast('Adventure: ' + d.title, 'good');
+  if (npc.bang) npc.bang.visible = false;
+}
+function endAdv(result) {
+  const a = adv; if (!a) return;
+  if (result === 'win') { A()[a.def.id] = true; sfx.rankup(); a.def.win && a.def.win(a); saveProgress(); }
+  else if (result === 'fail') { sfx.hurt(); toast('Adventure failed', 'bad'); a.def.fail && a.def.fail(a); }
+  a.def.end && a.def.end(a);
+  adv = null;
+  placeAdvGivers();
+}
+export function abandonAdventure() { if (adv) endAdv('quit'); clearBandits(); }
+// ---- roadside bandits ----
+let raid = null;
+function clearBandits() {
+  if (!raid) return;
+  for (let i = G.guards.length - 1; i >= 0; i--) { const g = G.guards[i]; if (g.tag === 'raid') { removeEntity(g); G.guards.splice(i, 1); } }
+  if (raid.trader) removeNpc(raid.trader);
+  raid = null;
+}
+function updateRaids(dt) {
+  if (raid) {
+    const left = G.guards.filter(g => g.tag === 'raid' && !g.dead).length, t = raid.trader;
+    if (left === 0) {
+      clearBandits(); addIzzat(100, 'Trader saved from bandits');
+      subtitle('Trader', 'Shukriya, sardar! Take these arrows and bhakri for the road.', 4);
+      P().arrows = Math.max(P().arrows, 20); P().hp = Math.min(100, P().hp + 30); return;
+    }
+    if (flatDist(t.pos, P().pos) > 160) { clearBandits(); return; }
+    if (!adv) G.objText = `Bandits are robbing a trader! (${left} left)`;
+    return;
+  }
+  if (G.progress.done < 1 || adv) return;
+  banditT -= dt;
+  const pp = P().pos;
+  if (banditT > 0 || Math.hypot(pp.x - SITES.hub.x, pp.z - SITES.hub.z) < 70) return;
+  banditT = 180 + Math.random() * 180;
+  const f = { x: Math.sin(P().yaw), z: Math.cos(P().yaw) }, cx = pp.x + f.x * 32, cz = pp.z + f.z * 32;
+  if (H(cx, cz) < -1 || Math.abs(cx) > 600 || Math.abs(cz) > 600) { banditT = 20; return; }
+  raid = { x: cx, z: cz };
+  raid.trader = makeNpc(ADV_LOOKS.trader, cx, cz, 0, 'Trader'); raid.trader.pose = { crouch: true };
+  const n = 3 + Math.min(2, Math.floor(G.progress.done / 3)), defs = [];
+  for (let i = 0; i < n; i++) { const [x, z] = arc(cx, cz, i / n * TAU, 2.6); defs.push({ id: 1500 + i, type: i === 0 && n > 3 ? 'officer' : i % 2 ? 'spear' : 'sword', name: i === 0 && n > 3 ? 'Bandit chief' : undefined, wps: [[x, z]], yaw: Math.atan2(cx - x, cz - z), chat: 1, tag: 'raid', fac: 'bandit', noBell: true }); }
+  defs.forEach((d, i) => makeGuard(d, i));
+  toast('Bandits ahead are robbing a trader!', 'bad'); sfx.spot();
+}
+export function advTarget() { if (adv) return adv.def.at(adv) || null; if (raid) return { x: raid.x, z: raid.z }; return null; }
+export function advMarkers() { return advNpcs.filter(n => n.advGiver).map(n => ({ x: n.pos.x, z: n.pos.z, name: n.advGiver.title })); }
+function updateAdventures(dt) {
+  if (G.mission) return;
+  if (adv) {
+    const r = adv.def.update(adv, dt);
+    if (r) endAdv(r);
+    else if (G.pressed.KeyX || G.pressed.Backspace) { toast('Adventure abandoned'); endAdv('quit'); }
+  } else {
+    for (const n of advNpcs) if (n.advGiver && tapUse(n.pos.x, n.pos.z, 3, 'Talk to ' + n.name + ' (adventure)')) {
+      const d = n.advGiver; startTalk(n, d.talk, () => startAdv(d, n)); break;
+    }
+  }
+  updateRaids(dt);
+}

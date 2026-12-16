@@ -141,6 +141,7 @@ export function Hraw(x, z) {
     y = v; break;
   }
   const rw = roadW(x, z); if (rw > .05) y -= rw * .25;
+  if (y < -1.6) y = -1.6 - (-1.6 - y) * .18; // lakes stay shallow
   return y;
 }
 
