@@ -1,5 +1,7 @@
 // One shared game state object, filled in by the other modules
 export const G = {
+  // how far the camera may tilt: much further while aiming, so you can shoot up at walls or down into valleys
+  pitchRange() { return this.player && this.player.aiming ? [-1.35, 1.35] : [-.35, 1.2]; },
   scene: null, camera: null, renderer: null,
   keys: {}, mouse: { l: false, r: false }, locked: false, pressed: {},
   cam: { yaw: 0, pitch: .3, dist: 6.2, shake: 0 },

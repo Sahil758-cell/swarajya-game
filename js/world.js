@@ -183,6 +183,22 @@ export function los(ax, ay, az, bx, by, bz) {
     });
   }
   G.losQ = (G.losQ || 0) + 1;
+  if (blocked) return false;
+  // tree crowns: the line must not pass through the thick of the leaves
+  for (let s = 0; s <= steps && !blocked; s++) {
+    const cx = lerp(ax, bx, s / steps), cz = lerp(az, bz, s / steps);
+    G.crgrid.query(cx, cz, 8, c => {
+      if (blocked || c._q === G.losQ) return; c._q = G.losQ;
+      // squash the crown into a sphere and test the segment against its inner part
+      const sx = 1 / (c.r * .75), sy = 1 / (c.ry * .75);
+      const ox = (ax - c.x) * sx, oy = (ay - c.y) * sy, oz = (az - c.z) * sx, vx = dx * sx, vy = (by - ay) * sy, vz = dz * sx;
+      const vv = vx * vx + vy * vy + vz * vz || 1e-6, t = clamp(-(ox * vx + oy * vy + oz * vz) / vv, 0, 1);
+      if (t < .03 || t > .97) return;
+      const qx = ox + vx * t, qy = oy + vy * t, qz = oz + vz * t;
+      if (qx * qx + qy * qy + qz * qz < 1) blocked = true;
+    });
+  }
+  G.losQ = (G.losQ || 0) + 1;
   return !blocked;
 }
 // is this point inside the leaves of a tree? (keeps the camera out of tree crowns)
@@ -439,7 +455,8 @@ function vegetation(scene) {
         G.crgrid.add({ x: t.x, y: y + 6.3 * t.s, z: t.z, r: 1.6 * t.s * 1.5, ry: 1.6 * t.s * .7 });
         c.setRGB(.14, .2, .08); crown.setColorAt(ci++, c);
       }
-      addCircle(t.x, t.z, .35 * t.s, 1.1 * t.s, 9 * t.s, { lb: 0 });
+      // for sight and arrows: a thin trunk up to the leaves (the leaves themselves are checked as crowns)
+      addCircle(t.x, t.z, .35 * t.s, .45 * t.s, (t.kind ? 5.2 : 2.9) * t.s, { lb: 0 });
     }
     trunk.count = ti; tall.count = li; crown.count = ci;
     const bush = new THREE.InstancedMesh(bushG, leafM, Math.max(1, grp.B.length));

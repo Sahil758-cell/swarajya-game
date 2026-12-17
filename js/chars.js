@@ -155,8 +155,12 @@ export function animateRig(r, st, dt) {
   if (st.block) { lsx = -1.35; lsz = .55; lex = 1.35; }
   if (st.climb) { lsx = -2.7 + Math.sin(ph) * .45; rsx = -2.7 - Math.sin(ph) * .45; lex = .3; rex = .3; lsz = -.1; rsz = .1; }
   if (st.torch && !st.block) { lsx = -.95; lex = 1.15; }
+  if (st.bowCarry && !st.aim) { lsx = -.55 + Math.sin(ph) * .15 * amp; lsz = -.12; lex = .9; }
+  if (st.slingCarry && !st.throwAim) { rsx = -.25 + Math.sin(ph) * .2 * amp; rex = .5; }
   if (st.aim) { lsx = -1.55; lsz = .05; lex = 0; rsx = -1.5; rsz = -.2; rex = 2.3; spY = .35; }
-  if (st.throwAim) { rsx = -2.6; rex = .6; lsx = -1.2; lex = .2; }
+  if (st.throwAim) { rsx = -2.75; rsz = .15; rex = .35; lsx = -1.15; lex = .25; spY = -.2; }
+  // lean the upper body toward where you aim (up or down)
+  if ((st.aim || st.throwAim) && st.aimPitch) { const k = clamp(st.aimPitch, -1.2, 1.2); spX += k * .55; lsx += k * .55; rsx += k * .55; }
   const a = st.attack;
   if (a) {
     const p = a.p, w = .32; // windup fraction

@@ -109,7 +109,7 @@ body.cine .lb{height:9vh}
       <div class="lbl"><span>Visibility <b id="vis">Hidden</b></span><span><b id="weap">Sword</b></span></div>
     </div>
   </div>
-  <div class="card keys"><kbd>WASD</kbd> move · <kbd>Shift</kbd> run · <kbd>C</kbd> crouch · <kbd>Space</kbd> jump · <kbd>F</kbd> roll<br><kbd>Click</kbd> sword · <kbd>Right-click</kbd>/<kbd>Q</kbd> shield · <kbd>B</kbd> weapon · <kbd>E</kbd> use · <kbd>G</kbd> squad · <kbd>H</kbd> horse · <kbd>M</kbd> map · <kbd>Esc</kbd> pause</div>
+  <div class="card keys"><kbd>WASD</kbd> move · <kbd>Shift</kbd> run · <kbd>C</kbd> crouch · <kbd>Space</kbd> jump · <kbd>F</kbd> roll<br><kbd>Click</kbd> strike/shoot · <kbd>Right-click</kbd>/<kbd>Q</kbd> shield/aim · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> weapon · <kbd>E</kbd> use · <kbd>G</kbd> squad · <kbd>H</kbd> horse · <kbd>M</kbd> map · <kbd>Esc</kbd> pause</div>
 </div>
 <div class="lb" id="lbT"></div><div class="lb" id="lbB"></div>
 <div id="sub"></div>
@@ -129,6 +129,11 @@ body.cine .lb{height:9vh}
   <button class="tb sm" id="b_horse">Horse</button>
   <button class="tb sm" id="b_map">Map</button>
   <button class="tb sm" id="tPause" aria-label="Pause">II</button>
+</div>
+<div id="wslots" aria-label="Weapons">
+  <button data-w="sword"><svg viewBox="0 0 24 24"><path d="M5 19 L17 7 M15 5 L19 9 M7 15 L9 17 M4 20 L6 18" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg><span>Sword</span><kbd>1</kbd></button>
+  <button data-w="bow"><svg viewBox="0 0 24 24"><path d="M6 3 C 18 7, 18 17, 6 21 M6 3 L6 21 M4 12 L20 12 M17 9 L20 12 L17 15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>Bow <b id="wsA">12</b></span><kbd>2</kbd></button>
+  <button data-w="sling"><svg viewBox="0 0 24 24"><path d="M5 4 C 8 10, 9 14, 12 17 C 15 14, 16 10, 19 4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="12" cy="18.5" r="2.6" fill="currentColor"/></svg><span>Sling <b id="wsS">6</b></span><kbd>3</kbd></button>
 </div>
 <div id="layoutBar" style="display:none">
   <b id="lyName">Strike</b>
@@ -204,6 +209,15 @@ body.touch .rank{padding:4px 10px 4px 8px;gap:8px}body.touch .rank b{font-size:1
 body.touch .flagicon{width:20px;height:24px}
 body.touch .objs{padding:6px 10px;font-size:12px}body.touch .objs .now{font-size:12.5px;margin:0;padding-left:7px}body.touch .objs .bonus{display:none}
 body.touch .compass{top:8px;width:min(280px,32vw);height:26px}body.touch .compass span{top:2px}
+#wslots{position:fixed;left:16px;bottom:132px;z-index:4;display:none;gap:6px;padding:5px;border-radius:12px;background:rgba(9,12,30,.55);border:1px solid rgba(255,196,107,.25)}
+body.show-ws #wslots{display:flex}
+#wslots button{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:9px;border:1px solid transparent;background:transparent;color:rgba(243,234,216,.6);font:700 13px Mukta,sans-serif;cursor:pointer;touch-action:manipulation}
+#wslots svg{width:22px;height:22px}#wslots b{color:var(--amber)}
+#wslots kbd{font-size:10px;opacity:.6}
+#wslots button.on{background:rgba(255,138,30,.28);border-color:#ff8a1e;color:#fff;box-shadow:0 0 10px rgba(255,138,30,.4)}
+#wslots button.empty b{color:#ff6a55}
+body.touch #wslots{bottom:auto;top:88px;left:50%;transform:translateX(-50%);padding:3px;gap:3px}body.touch #wslots button{padding:4px 8px;font-size:11.5px}body.touch #wslots kbd{display:none}body.touch #wslots svg{width:18px;height:18px}
+body.touch.no-stones #b_weapon{display:grid!important}
 #layoutBar{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:12;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;max-width:min(760px,96vw);background:rgba(9,12,30,.92);border:1px solid rgba(255,196,107,.5);border-radius:12px;padding:8px 12px;font:600 12px Mukta,sans-serif;color:var(--ink)}
 #layoutBar b{color:var(--amber);font-size:14px;min-width:70px}
 #layoutBar label{display:flex;align-items:center;gap:6px}#layoutBar input{width:110px;accent-color:#ff8a1e}
@@ -228,7 +242,7 @@ body.touch #minimap{top:54px;right:calc(12px + env(safe-area-inset-right));width
 body.touch .bars{padding:5px 9px}body.touch .lbl{font-size:11px}body.touch .bar{height:6px;margin:1px 0 3px}
 body.touch .squad{display:none!important}
 body.touch #alarm{top:40px;right:auto;left:50%;transform:translateX(-50%);font-size:13px;padding:4px 10px}
-body.touch #msgs{top:104px}body.touch .msg{font-size:15px}
+body.touch #msgs{top:132px}body.touch .msg{font-size:15px}
 body.touch #prompt{bottom:auto;top:58%;font-size:14px;padding:6px 12px}
 body.touch #sub{font-size:15px;bottom:7%}
 body.touch #skip{display:none!important}

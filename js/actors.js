@@ -35,17 +35,59 @@ function addBow(p) {
   const arcG = new THREE.TorusGeometry(.5, .032, 6, 20, PI * .86).rotateZ(PI + PI * .07).rotateY(-PI / 2).translate(0, .5, 0);
   g.add(new THREE.Mesh(arcG, bowMat));
   const str = new THREE.Mesh(new THREE.CylinderGeometry(.005, .005, .96, 3).rotateX(PI / 2), stringMat); str.position.set(0, .62, 0); g.add(str);
+  // an arrow sits on the bow while you aim
+  const nock = new THREE.Group();
+  nock.add(new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, .78, 4).rotateX(PI / 2), new THREE.MeshLambertMaterial({ color: 0xd8c8a0 })));
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(.02, .07, 4).rotateX(PI / 2), new THREE.MeshLambertMaterial({ color: 0x8a8a8a })); tip.position.z = .42; nock.add(tip);
+  nock.position.set(0, .5, -.05); nock.visible = false; g.add(nock); p.nock = nock;
   g.rotation.x = .2; g.visible = false; p.rig.L.hand.add(g); p.bow = g;
+  // the sword goes into a scabbard on the hip and the shield onto the back when you use the bow or sling
+  const sheath = new THREE.Group(), gold = new THREE.MeshLambertMaterial({ color: 0xd4a02a });
+  const sc = new THREE.Mesh(new THREE.CylinderGeometry(.03, .022, .78, 6), new THREE.MeshLambertMaterial({ color: 0x3a2414 })); sc.position.y = -.39; sheath.add(sc);
+  const hilt = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, .16, 6), gold); hilt.position.y = .08; sheath.add(hilt);
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(.14, .025, .04), gold); sheath.add(guard);
+  sheath.position.set(-.2, .05, .02); sheath.rotation.set(.5, 0, .25); sheath.visible = false; p.rig.hips.add(sheath); p.sheath = sheath;
+  const backShield = p.rig.shield.clone(); backShield.position.set(0, .32, -.2); backShield.rotation.set(0, PI, 0); backShield.visible = false; p.rig.spine.add(backShield); p.backShield = backShield;
+  // the sling: a rope with a leather pouch and a stone in it
+  const sling = new THREE.Group(), rope = new THREE.MeshLambertMaterial({ color: 0xc9b48a });
+  const r1 = new THREE.Mesh(new THREE.CylinderGeometry(.007, .007, .42, 3), rope); r1.position.set(-.035, -.21, 0); r1.rotation.z = .08; sling.add(r1);
+  const r2 = r1.clone(); r2.position.x = .035; r2.rotation.z = -.08; sling.add(r2);
+  const pouch = new THREE.Mesh(new THREE.SphereGeometry(.055, 8, 6, 0, TAU, 0, PI * .6), new THREE.MeshLambertMaterial({ color: 0x5a3a22, side: THREE.DoubleSide })); pouch.position.y = -.44; pouch.rotation.x = PI; sling.add(pouch);
+  const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(.04), new THREE.MeshLambertMaterial({ color: 0x8a8478 })); stone.position.y = -.43; sling.add(stone); p.slingStone = stone;
+  sling.visible = false; p.rig.R.hand.add(sling); p.sling = sling;
   const quiver = new THREE.Group();
   const q = new THREE.Mesh(new THREE.CylinderGeometry(.07, .06, .6, 8), bowMat); quiver.add(q);
   for (let i = 0; i < 5; i++) { const s = new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, .3, 3), new THREE.MeshLambertMaterial({ color: 0xd8c8a0 })); s.position.set((i % 3 - 1) * .03, .38, (i % 2 - .5) * .03); quiver.add(s); }
   quiver.position.set(.13, .38, -.24); quiver.rotation.set(-.25, 0, -.35); p.rig.spine.add(quiver);
 }
 export const WEAPONS = ['sword', 'bow', 'sling'];
-function cycleWeapon() {
-  const p = G.player; p.weapon = WEAPONS[(WEAPONS.indexOf(p.weapon) + 1) % 3];
+// what the player holds is always visible on the body
+function showWeapon(p, dt) {
+  const w = p.weapon, sword = w === 'sword';
+  p.rig.weapon.visible = p.rig.shield.visible = sword;
+  p.sheath.visible = p.backShield.visible = !sword;
+  p.bow.visible = w === 'bow';
+  p.nock.visible = w === 'bow' && p.aiming && p.arrows > 0 && p.bowCD <= .15;
+  p.sling.visible = w === 'sling';
+  if (p.sling.visible) {
+    // whirl the sling around the hand while aiming, let it hang otherwise
+    if (p.aiming) { p.sling.rotation.y += dt * 16; p.sling.rotation.x = PI * .55; }
+    else { p.sling.rotation.y = 0; p.sling.rotation.x = lerp(p.sling.rotation.x, 0, Math.min(1, dt * 8)); }
+    p.slingStone.visible = p.stones > 0 && p.slingCD <= 0;
+  }
+}
+export function setWeapon(w) {
+  const p = G.player; if (!p || p.weapon === w || p.dead) return;
+  p.weapon = w; announceWeapon();
+}
+function announceWeapon() {
+  const p = G.player;
   toast(p.weapon === 'bow' ? `Bow · ${p.arrows} arrows. ${G.touchMode ? 'Hold Aim+Shoot, slide to aim, lift to fire' : 'Hold right-click to aim, click to shoot'}` : p.weapon === 'sling' ? `Sling · ${p.stones} stones. Aim to throw a distraction` : 'Sword', 'good');
   sfx.ui();
+}
+function cycleWeapon() {
+  const p = G.player; p.weapon = WEAPONS[(WEAPONS.indexOf(p.weapon) + 1) % 3];
+  announceWeapon();
 }
 // what the centre of the screen points at
 const RD = new THREE.Vector3(), RO = new THREE.Vector3(), RQ = new THREE.Vector3();
@@ -245,14 +287,18 @@ export function updatePlayer(dt) {
   // ---- on horseback ----
   if (p.riding) {
     updateHorse(dt, dx, dz, moving, runKey);
-    p.block = false; p.climbing = false; p.air = false; p.aiming = false; aimRing(null);
+    p.block = false; p.climbing = false; p.air = false;
+    // you can draw the bow on horseback too
+    p.aiming = p.weapon === 'bow' && ((G.mouse.r && !G.touchMode) || k.KeyQ);
+    p.aimInfo = p.aiming ? aimRay(140) : null; aimRing(null);
     if (pr.KeyB) cycleWeapon();
     if (p.bowCD > 0) p.bowCD -= dt;
-    if (pr.attack) { if (p.weapon === 'bow') shootArrow(); else startPlayerAttack(); }
+    if (pr.attack) { if (p.weapon === 'bow') shootArrow(); else if (p.weapon === 'sling') throwStone(); else startPlayerAttack(); }
     tickAttack(dt);
     p.st = Math.min(100, p.st + 10 * dt);
+    showWeapon(p, dt);
     if (p.slingCD > 0) p.slingCD -= dt;
-    animateRig(p.rig, { ride: true, speed: 0, attack: p.atk ? { kind: p.atk.kind, p: p.atk.t / p.atk.dur } : null }, dt);
+    animateRig(p.rig, { ride: true, speed: 0, aim: p.aiming, bowCarry: p.weapon === 'bow', slingCarry: p.weapon === 'sling', aimPitch: p.aiming ? G.cam.pitch - .15 : 0, attack: p.atk ? { kind: p.atk.kind, p: p.atk.t / p.atk.dur } : null }, dt);
     const s = G.horse;
     p.rig.root.position.set(s.pos.x, s.rig.body.position.y + s.pos.y + .1 - .97 + .52, s.pos.z); p.rig.root.rotation.y = p.yaw;
     return;
@@ -316,8 +362,8 @@ export function updatePlayer(dt) {
   if (p.hurtT > 0) p.hurtT -= dt;
   if (p.slingCD > 0) p.slingCD -= dt;
   if (pr.KeyR) throwStone();
-  p.rig.weapon.visible = p.rig.shield.visible = p.weapon === 'sword'; p.bow.visible = p.weapon === 'bow';
-  animateRig(p.rig, { aim: p.aiming && p.weapon === 'bow', throwAim: p.aiming && p.weapon === 'sling', speed: p.speed, crouch: p.crouch, climb: p.climbing, air: p.air, block: p.block, attack: p.atk ? { kind: p.atk.kind, p: p.atk.t / p.atk.dur } : null, roll: p.roll ? p.roll.t / .55 : 0, hit: p.hurtT > 0 ? p.hurtT / .3 : 0 }, dt);
+  showWeapon(p, dt);
+  animateRig(p.rig, { aim: p.aiming && p.weapon === 'bow', throwAim: p.aiming && p.weapon === 'sling', bowCarry: p.weapon === 'bow', slingCarry: p.weapon === 'sling', aimPitch: p.aiming ? G.cam.pitch - .15 : 0, speed: p.speed, crouch: p.crouch, climb: p.climbing, air: p.air, block: p.block, attack: p.atk ? { kind: p.atk.kind, p: p.atk.t / p.atk.dur } : null, roll: p.roll ? p.roll.t / .55 : 0, hit: p.hurtT > 0 ? p.hurtT / .3 : 0 }, dt);
   p.rig.root.position.copy(pos); p.rig.root.rotation.y = p.yaw;
 }
 function tickAttack(dt) {

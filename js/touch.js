@@ -68,7 +68,7 @@ export function initTouch(onPause, onMap) {
     if (stick && e.pointerId === stick.id) { setStick(e.clientX, e.clientY); return; }
     if (aimHold && e.pointerId === aimHold.id) {
       G.cam.yaw -= (e.clientX - aimHold.x) * .0065 * .4;
-      G.cam.pitch = Math.max(-.35, Math.min(1.2, G.cam.pitch + (e.clientY - aimHold.y) * .005 * .4));
+      { const [p0, p1] = G.pitchRange(); G.cam.pitch = Math.max(p0, Math.min(p1, G.cam.pitch + (e.clientY - aimHold.y) * .005 * .4)); }
       aimHold.x = e.clientX; aimHold.y = e.clientY;
       aimHold.cancel = Math.hypot(e.clientX - aimHold.sx, e.clientY - aimHold.sy) > 120;
       $('b_atk').classList.toggle('cancel', aimHold.cancel);
@@ -78,7 +78,7 @@ export function initTouch(onPause, onMap) {
     if (l) {
       const k = G.player && G.player.aiming ? .4 : 1;
       G.cam.yaw -= (e.clientX - l.x) * .0065 * k;
-      G.cam.pitch = Math.max(-.35, Math.min(1.2, G.cam.pitch + (e.clientY - l.y) * .005 * k));
+      { const [p0, p1] = G.pitchRange(); G.cam.pitch = Math.max(p0, Math.min(p1, G.cam.pitch + (e.clientY - l.y) * .005 * k)); }
       l.x = e.clientX; l.y = e.clientY;
     }
   });

@@ -12,6 +12,7 @@ import { initAudio, setMuted, tickMusic, A } from './audio.js';
 import { toast } from './hud.js';
 import { TOUCH, initTouch, updateTouchUI } from './touch.js';
 import { initMinimap, updateMinimap } from './minimap.js';
+import { setWeapon } from './actors.js';
 import { toggleMap, initMap, mapOpen } from './map.js';
 
 const $ = id => document.getElementById(id);
@@ -81,7 +82,7 @@ addEventListener('mouseup', e => { if (e.button === 2) G.mouse.r = false; });
 addEventListener('mousemove', e => {
   if (G.paused || !(G.mode === 'play' || G.mode === 'dead')) return;
   const k = G.player && G.player.aiming ? .5 : 1;
-  if (G.locked || lockFailed || e.buttons) { G.cam.yaw -= e.movementX * .0025 * k; G.cam.pitch = clamp(G.cam.pitch + e.movementY * .0021 * k, -.35, 1.2); }
+  if (G.locked || lockFailed || e.buttons) { G.cam.yaw -= e.movementX * .0025 * k; const [p0, p1] = G.pitchRange(); G.cam.pitch = clamp(G.cam.pitch + e.movementY * .0021 * k, p0, p1); }
 });
 let lockFailed = false;
 document.addEventListener('pointerlockerror', () => { lockFailed = true; });
@@ -148,6 +149,8 @@ function followCamera(dt) {
   const target = camLook.set(p.pos.x, p.pos.y + (riding ? 2.6 : aim ? 1.65 : p.crouch ? 1.15 : 1.55), p.pos.z);
   const want = riding ? 8.5 : aim ? 2.4 : p.crouch ? 5 : c.dist;
   const sh = aim ? .85 : .55, sx = -Math.cos(c.yaw) * sh, sz = Math.sin(c.yaw) * sh;
+  // after aiming, ease the camera back into its normal tilt
+  if (!aim) { const [p0, p1] = G.pitchRange(); if (c.pitch < p0 || c.pitch > p1) c.pitch = lerp(c.pitch, clamp(c.pitch, p0, p1), 1 - Math.exp(-8 * dt)); }
   let d = want, x, y, z;
   for (; d > 1.2; d -= .3) {
     x = target.x + sx - Math.sin(c.yaw) * Math.cos(c.pitch) * d;
@@ -159,7 +162,11 @@ function followCamera(dt) {
   camPos.set(x, y, z);
   if (c.shake > 0) { camPos.x += (Math.random() - .5) * c.shake; camPos.y += (Math.random() - .5) * c.shake; c.shake = Math.max(0, c.shake - dt * 1.2); }
   camera.position.lerp(camPos, 1 - Math.exp(-22 * dt));
-  camera.lookAt(target.x + sx, target.y, target.z + sz);
+  if (aim) {
+    // free aim: the view points exactly where yaw and pitch say, even straight up a fort wall or down a cliff
+    const cp = Math.cos(c.pitch);
+    camera.lookAt(camera.position.x + Math.sin(c.yaw) * cp * 50, camera.position.y - Math.sin(c.pitch) * 50, camera.position.z + Math.cos(c.yaw) * cp * 50);
+  } else camera.lookAt(target.x + sx, target.y, target.z + sz);
   const fov = aim ? 46 : p.running ? (riding ? 72 : 68) : 62;
   camera.fov = lerp(camera.fov, fov, 1 - Math.exp(-4 * dt)); camera.updateProjectionMatrix();
 }
@@ -172,8 +179,15 @@ function menuCamera(t) {
 // ---------- HUD ----------
 let hudT = 0;
 const V = new THREE.Vector3();
+// weapon bar: tap or click a slot, or press 1 / 2 / 3
+document.querySelectorAll('#wslots button').forEach(b => b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); setWeapon(b.dataset.w); }));
+addEventListener('keydown', e => { if (G.mode !== 'play' || G.paused) return; const w = { Digit1: 'sword', Digit2: 'bow', Digit3: 'sling' }[e.code]; if (w) setWeapon(w); });
 function updateHUD() {
   const p = G.player;
+  document.body.classList.toggle('show-ws', G.mode === 'play' && !G.paused && !inCutscene());
+  for (const b of document.querySelectorAll('#wslots button')) b.classList.toggle('on', b.dataset.w === p.weapon);
+  $('wsA').textContent = p.arrows; $('wsS').textContent = p.stones;
+  $('wsA').parentElement.parentElement.classList.toggle('empty', p.arrows <= 0); $('wsS').parentElement.parentElement.classList.toggle('empty', p.stones <= 0);
   $('hp').firstElementChild.style.width = Math.max(0, p.hp) + '%'; $('hpn').textContent = Math.max(0, Math.round(p.hp));
   $('st').firstElementChild.style.width = p.st + '%'; $('stn').textContent = Math.round(p.st);
   $('weap').textContent = p.weapon === 'bow' ? `Bow · ${p.arrows} arrows` : p.weapon === 'sling' ? `Sling · ${p.stones} stones` : 'Sword';
