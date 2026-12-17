@@ -525,6 +525,7 @@ function tent(x, z, r, h, mat, ry = 0) {
   const t = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8, 1, true), mat); t.position.set(x, y + h / 2, z); t.rotation.y = ry; t.castShadow = true; scene().add(t);
   const top = new THREE.Mesh(new THREE.SphereGeometry(.12, 6, 4), new THREE.MeshLambertMaterial({ color: 0xd4a02a })); top.position.set(x, y + h + .05, z); scene().add(top);
   addCircle(x, z, r * .85, r * .8, h * .8);
+  (G.world.tents = G.world.tents || []).push({ x, z, y, r, mesh: t });
 }
 function flagGeo(w = 3.4, h = 2.5) {
   const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(w, -h * .3); sh.lineTo(w / 2, -h * .5); sh.lineTo(w, -h * .7); sh.lineTo(0, -h); sh.lineTo(0, 0);

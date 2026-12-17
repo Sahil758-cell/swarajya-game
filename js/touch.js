@@ -1,5 +1,6 @@
 // Touch controls for phones and tablets
 import { G } from './state.js';
+import { armySize } from './equip.js';
 
 export const TOUCH = matchMedia('(pointer: coarse)').matches;
 
@@ -42,7 +43,7 @@ const BUTTONS = {
   roll: { down: () => { G.pressed.KeyF = true; } },
   weapon: { down: () => { G.pressed.KeyB = true; } },
   use: { down: () => { G.keys.KeyE = true; G.pressed.KeyE = true; }, up: () => { G.keys.KeyE = false; } },
-  squad: { down: () => { G.pressed.KeyG = true; } },
+  squad: { down: () => { G.pressed.KeyG = true; G.keys.KeyG = true; }, up: () => { G.keys.KeyG = false; } },
   horse: { down: () => { G.pressed.KeyH = true; } },
   map: { down: () => { BUTTONS.map.cb && BUTTONS.map.cb(); } },
   crouch: { down: () => { if (G.mode === 'play' && G.player && !G.player.riding) G.player.crouch = !G.player.crouch; } },
@@ -115,7 +116,7 @@ export function updateTouchUI() {
   if (!play) { looks.clear(); if (aimHold) { aimHold = null; G.keys.KeyQ = false; $('b_atk').classList.remove('aimingBtn', 'cancel'); } }
   if (G.player) {
     $('b_crouch').classList.toggle('on', !!G.player.crouch);
-    $('b_squad').querySelector('small').textContent = G.squadMode === 'hold' ? 'Hold' : 'Follow';
+    $('b_squad').querySelector('small').textContent = !G.allies.some(a => a.squad && !a.dead) ? 'Call' : G.squadMode === 'hold' ? 'Hold' : 'Follow';
     const pl = G.player, w = pl.weapon;
     $('b_weapon').firstChild.nodeValue = w === 'bow' ? 'Bow' : w === 'sling' ? 'Sling' : 'Sword';
     $('b_weapon').querySelector('small').textContent = w === 'bow' ? pl.arrows : w === 'sling' ? pl.stones : 'switch';
@@ -124,7 +125,7 @@ export function updateTouchUI() {
     const lbl = w === 'sword' ? 'Strike' : aimHold ? (aimHold.cancel ? 'Cancel' : (w === 'bow' ? 'Release' : 'Throw')) : (w === 'bow' ? 'Aim+Shoot' : 'Aim+Throw');
     if ($('b_atk').textContent !== lbl) $('b_atk').textContent = lbl;
     $('b_horse').style.visibility = G.progress.horse ? 'visible' : 'hidden';
-    $('b_squad').style.visibility = G.allies.some(a => a.squad) ? 'visible' : 'hidden';
+    $('b_squad').style.visibility = G.allies.some(a => a.squad) || (!G.mission && armySize() > 0) ? 'visible' : 'hidden';
   }
   b.classList.toggle('portrait', innerHeight > innerWidth);
   b.classList.toggle('t-use', !!G.promptOn);

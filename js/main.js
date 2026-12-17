@@ -12,7 +12,9 @@ import { initAudio, setMuted, tickMusic, A } from './audio.js';
 import { toast } from './hud.js';
 import { TOUCH, initTouch, updateTouchUI } from './touch.js';
 import { initMinimap, updateMinimap } from './minimap.js';
+import { initVoice, toggleVoice, voiceOn, pauseVoice } from './voice.js';
 import { setWeapon } from './actors.js';
+import { debugSpawnRider } from './equip.js';
 import { toggleMap, initMap, mapOpen } from './map.js';
 
 const $ = id => document.getElementById(id);
@@ -93,6 +95,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 function togglePause(force) {
   G.paused = force === true ? true : !G.paused;
+  pauseVoice(G.paused);
   $('pause').style.display = G.paused ? 'grid' : 'none';
   $('leaveBtn').style.display = G.mission ? '' : 'none';
   $('cpBtn').style.display = G.mission ? '' : 'none';
@@ -106,6 +109,8 @@ $('gfxBtn').onclick = () => {
   $('gfxBtn').textContent = 'Switching to ' + PRESETS[next].name + '…';
   setTimeout(() => location.reload(), 300);
 };
+$('voiceBtn').onclick = () => { $('voiceBtn').textContent = 'Voice: ' + (toggleVoice() ? 'Marathi' : 'Off'); };
+$('voiceBtn').textContent = 'Voice: ' + (voiceOn() ? 'Marathi' : 'Off');
 $('soundBtn').onclick = () => { setMuted(!A.muted); $('soundBtn').textContent = 'Sound: ' + (A.muted ? 'Off' : 'On'); };
 $('cpBtn').onclick = () => { togglePause(false); retryCheckpoint(); };
 $('leaveBtn').onclick = () => { togglePause(false); abandonMission(); };
@@ -181,11 +186,12 @@ let hudT = 0;
 const V = new THREE.Vector3();
 // weapon bar: tap or click a slot, or press 1 / 2 / 3
 document.querySelectorAll('#wslots button').forEach(b => b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); setWeapon(b.dataset.w); }));
-addEventListener('keydown', e => { if (G.mode !== 'play' || G.paused) return; const w = { Digit1: 'sword', Digit2: 'bow', Digit3: 'sling' }[e.code]; if (w) setWeapon(w); });
+addEventListener('keydown', e => { if (G.mode !== 'play' || G.paused) return; const w = { Digit1: 'sword', Digit2: 'bow', Digit3: 'sling', Digit4: 'fire' }[e.code]; if (w) setWeapon(w); });
 function updateHUD() {
   const p = G.player;
   document.body.classList.toggle('show-ws', G.mode === 'play' && !G.paused && !inCutscene());
-  for (const b of document.querySelectorAll('#wslots button')) b.classList.toggle('on', b.dataset.w === p.weapon);
+  for (const b of document.querySelectorAll('#wslots button')) b.classList.toggle('on', b.dataset.w === 'fire' ? p.weapon === 'bow' && !!p.fireArrow : b.dataset.w === p.weapon && !(b.dataset.w === 'bow' && p.fireArrow));
+  $('wsFireBtn').style.display = p.fireArrows === undefined ? 'none' : ''; $('wsF').textContent = p.fireArrows || 0;
   $('wsA').textContent = p.arrows; $('wsS').textContent = p.stones;
   $('wsA').parentElement.parentElement.classList.toggle('empty', p.arrows <= 0); $('wsS').parentElement.parentElement.classList.toggle('empty', p.stones <= 0);
   $('hp').firstElementChild.style.width = Math.max(0, p.hp) + '%'; $('hpn').textContent = Math.max(0, Math.round(p.hp));
@@ -218,10 +224,14 @@ function updateHUD() {
     $('rankSub').textContent = (G.mission ? '' : clock + ' · ') + (G.mission ? `${G.mission.def.year} · ${G.mission.def.title}` : nx ? `Izzat ${G.izzat} · next rank: ${nx}` : `Izzat ${G.izzat} · Commander of Swarajya`);
     const box = $('objs'); box.textContent = '';
     const now = document.createElement('div'); now.className = 'now'; now.textContent = G.objText || ''; box.appendChild(now);
+    if (G.objHint) { const hd = document.createElement('div'); hd.className = 'hint'; hd.textContent = G.objHint; box.appendChild(hd); }
     for (const b of bonusList()) { const d = document.createElement('div'); d.className = 'bonus ' + (b.state === 'fail' ? 'fail' : 'ok'); d.textContent = (b.state === 'fail' ? '✕ ' : '· ') + 'Bonus: ' + b.text; box.appendChild(d); }
     const sq = G.allies.filter(a => a.squad);
-    $('squad').innerHTML = sq.length ? `<div class="lbl" style="margin-bottom:3px"><span>Squad</span><span class="mode">${G.squadMode === 'follow' ? 'Following' : 'Holding'} · G</span></div>` +
-      sq.map(a => `<div class="row ${a.dead ? 'dead' : ''}"><span>${a.name}</span><div class="bar"><i style="width:${Math.max(0, a.hp / a.maxHp * 100)}%"></i></div></div>`).join('') : '';
+    const alive = sq.filter(a => !a.dead), isArmy = sq.some(a => a.army);
+    $('squad').innerHTML = sq.length ? `<div class="lbl" style="margin-bottom:3px"><span>${isArmy ? 'Army · ' + alive.length + ' men' : 'Squad'}</span><span class="mode">${G.squadMode === 'follow' ? 'Following' : 'Holding'} · G</span></div>` +
+      (sq.length > 3 ? `<div class="row"><span>${alive.length} of ${sq.length} fit to fight</span><div class="bar"><i style="width:${alive.reduce((s, a) => s + Math.max(0, a.hp / a.maxHp), 0) / sq.length * 100}%"></i></div></div>`
+        : sq.map(a => `<div class="row ${a.dead ? 'dead' : ''}"><span>${a.name}</span><div class="bar"><i style="width:${Math.max(0, a.hp / a.maxHp * 100)}%"></i></div></div>`).join('')) : '';
+    if (!G.touchMode) { const bl = document.querySelector('.bl'); if (bl) $('wslots').style.bottom = (bl.offsetHeight + 28) + 'px'; }
     $('squad').style.display = sq.length ? 'block' : 'none';
     const boss = G.guards.find(g => (g.type === 'boss' || g.cmd || (g.name && g.type === 'officer')) && !g.dead && g.active && g.state === 'chase' && Math.hypot(g.pos.x - p.pos.x, g.pos.z - p.pos.z) < 30);
     $('bossBar').style.display = boss ? 'block' : 'none';
@@ -315,13 +325,13 @@ requestAnimationFrame(frame);
     composer.addPass(new OutputPass());
   } catch (e) { composer = null; }
   applyGfx();
-  initMinimap();
+  initMinimap(); initVoice();
   ready = true;
   const has = loadProgress();
   $('loading').remove();
   $('startBtn').disabled = false; $('startBtn').textContent = has && G.progress.done > 0 ? 'New game' : 'Begin the campaign';
   if (has && (G.progress.done > 0 || G.progress.outposts.length)) { $('contBtn').style.display = ''; $('contBtn').textContent = `Continue as ${RANKS[G.progress.done]}`; }
-  window.__G = G;
+  window.__G = G; window.__H = H; window.__rider = debugSpawnRider;
   window.__audit = () => { const bad = []; const chk = (n, x, z) => { const h = H(x, z); if (h < -1.2) bad.push(`${n} in water at ${x | 0},${z | 0}`); if (Math.abs(x) > 630 || Math.abs(z) > 630) bad.push(`${n} off map`); }; for (const g of G.guards) if (!g.dead) chk('guard ' + (g.name || g.gid || g.id), g.pos.x, g.pos.z); for (const a of G.allies) chk('ally ' + a.name, a.pos.x, a.pos.z); for (const n of G.npcs) chk('npc ' + n.name, n.pos.x, n.pos.z); return bad; };
   window.__api = { startGame, retryCheckpoint, abandonMission, MISSION_LIST, objectiveTarget };
   window.__sim = (sec, step = 1 / 30) => { for (let t = 0; t < sec; t += step) tick(step); };

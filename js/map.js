@@ -2,7 +2,7 @@
 import { G, RANKS } from './state.js';
 import { HALF, FORTS, SITES, OUTPOSTS, H, PI } from './util.js';
 import { mapCanvas } from './world.js';
-import { objectiveTarget, MISSION_LIST, advMarkers } from './mission.js';
+import { objectiveTarget, MISSION_LIST, advMarkers, advArea } from './mission.js';
 import { mountHorse } from './actors.js';
 import { toast } from './hud.js';
 
@@ -35,6 +35,7 @@ function draw() {
   { const [px, py] = P(SITES.hub.x, SITES.hub.z); x.fillStyle = '#ffc46b'; x.beginPath(); x.moveTo(px, py - 7); x.lineTo(px + 7, py); x.lineTo(px + 5, py + 6); x.lineTo(px - 5, py + 6); x.lineTo(px - 7, py); x.fill(); }
   for (const a of advMarkers()) { const [px, py] = P(a.x, a.z); x.fillStyle = '#ffc46b'; x.strokeStyle = '#140c04'; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 7, 0, PI * 2); x.fill(); x.stroke(); x.fillStyle = '#140c04'; x.font = 'bold 11px sans-serif'; x.textAlign = 'center'; x.fillText('!', px, py + 4); }
   { const [px, py] = P(-205, 118); if (!(G.progress.adv || {}).tiger && G.progress.done >= 2) label('Kumbhe forest', px, py, '#e8a060'); }
+  { const ar = advArea(); if (ar) { const [px, py] = P(ar.x, ar.z); x.strokeStyle = '#ff8a1e'; x.setLineDash([5, 4]); x.lineWidth = 2; x.beginPath(); x.arc(px, py, Math.max(8, ar.r * S / 1280), 0, PI * 2); x.stroke(); x.setLineDash([]); } }
   const t = objectiveTarget();
   if (t) { const [px, py] = P(t.x, t.z); x.strokeStyle = '#ff8a1e'; x.lineWidth = 3; x.beginPath(); x.arc(px, py, 11 + Math.sin(performance.now() / 200) * 2, 0, PI * 2); x.stroke(); }
   const p = G.player, [px, py] = P(p.pos.x, p.pos.z);

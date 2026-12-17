@@ -108,7 +108,7 @@ export function makeRig(o) {
     const gl = new THREE.Sprite(MAT.glowMat); gl.scale.set(1.2, 1.2, 1); gl.position.set(0, .45, .16); L.hand.add(gl); flame.userData.glow = gl;
   }
   const s = o.scale ?? 1; root.scale.setScalar(s);
-  return { root, hips, spine, neck, head, L, R, LL, RL, skirt, weapon, shield, flame, cloth, phase: Math.random() * TAU, look: 0, deadT: 0 };
+  return { root, hips, spine, neck, head, L, R, LL, RL, skirt, weapon, shield, flame, cloth, pag, sash, pants, phase: Math.random() * TAU, look: 0, deadT: 0 };
 }
 
 // st: { speed, crouch, climb, air, block, attack: {kind,p}|null, hit, dead, roll, ride }

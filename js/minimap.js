@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { G } from './state.js';
 import { HALF, PI, clamp } from './util.js';
 import { mapCanvas } from './world.js';
-import { objectiveTarget, advMarkers } from './mission.js';
+import { objectiveTarget, advMarkers, advArea } from './mission.js';
 
 const V = new THREE.Vector3();
 let base = null, cv = null, ctx = null, acc = 0, rangeIdx = 0;
@@ -38,6 +38,9 @@ export function updateMinimap(dt) {
   // arrows you can pick up
   ctx.fillStyle = '#f3e2b8';
   for (const a of G.arrows) { if (!a.stuck || a.noPick || (a.on && !a.on.dead)) continue; a.m.getWorldPosition(V); const [x, y] = W(V.x, V.z); if (inside(x, y, 3)) ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4); }
+  // search area for adventures like the tiger hunt
+  const ar = advArea();
+  if (ar) { const [x, y] = W(ar.x, ar.z); ctx.fillStyle = 'rgba(255,138,30,.14)'; ctx.strokeStyle = 'rgba(255,138,30,.8)'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, ar.r * k, 0, PI * 2); ctx.fill(); ctx.stroke(); ctx.setLineDash([]); }
   // allies
   for (const a of G.allies) { if (a.dead) continue; const [x, y] = W(a.pos.x, a.pos.z); if (!inside(x, y, 4)) continue; ctx.fillStyle = a.hero ? '#ffd27a' : '#6ee07a'; ctx.beginPath(); ctx.arc(x, y, a.hero ? 3.6 : 2.6, 0, PI * 2); ctx.fill(); }
   // horse

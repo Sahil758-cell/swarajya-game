@@ -33,6 +33,14 @@ kbd{font:600 12px Mukta,sans-serif;background:rgba(255,255,255,.14);border-radiu
 .rank small{color:var(--quiet);font-size:13px}
 .flagicon{width:28px;height:34px;flex:none}
 .objs{padding:9px 14px;font-size:14px;line-height:1.4}
+.objs .hint{font-size:12.5px;color:var(--quiet);padding-left:12px;margin:-2px 0 6px;line-height:1.35}
+body.touch .objs .hint{font-size:11px;margin:2px 0 0;padding-left:10px}
+#chapter{position:fixed;left:50%;top:22%;transform:translate(-50%,-10px);z-index:5;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s,transform .6s;max-width:min(640px,90vw)}
+#chapter.on{opacity:1;transform:translate(-50%,0)}
+#chapter small{display:block;font:700 12px Mukta,sans-serif;letter-spacing:.2em;text-transform:uppercase;color:var(--amber)}
+#chapter b{display:block;font:700 34px 'Tiro Devanagari Marathi',Georgia,serif;color:#fff;text-shadow:0 2px 14px rgba(0,0,0,.8);margin:2px 0 6px}
+#chapter span{display:block;font:500 15px Mukta,sans-serif;color:var(--ink);text-shadow:0 1px 8px rgba(0,0,0,.9)}
+body.touch #chapter{top:30%}body.touch #chapter b{font-size:24px}body.touch #chapter span{font-size:13px}
 .objs .now{font-weight:600;font-size:15px;border-left:3px solid var(--saffron);padding-left:9px;margin-bottom:6px}
 .objs .bonus{color:var(--quiet);font-size:13px;display:flex;gap:6px;align-items:baseline}
 .objs .bonus.ok i{color:#8fd18a}.objs .bonus.fail{text-decoration:line-through;opacity:.6}.objs .bonus i{font-style:normal;width:12px}
@@ -125,14 +133,16 @@ body.cine .lb{height:9vh}
     <button class="tb" id="b_weapon">Sword<small>switch</small></button>
   <button class="tb use" id="b_use">Use</button>
   <button class="tb sm" id="b_crouch">Crouch</button>
-    <button class="tb sm" id="b_squad">Squad<small>Follow</small></button>
+    <button class="tb sm" id="b_squad">Army<small>Call</small></button>
   <button class="tb sm" id="b_horse">Horse</button>
   <button class="tb sm" id="b_map">Map</button>
   <button class="tb sm" id="tPause" aria-label="Pause">II</button>
 </div>
+<div id="chapter"><small id="chKind"></small><b id="chTitle"></b><span id="chLine"></span></div>
 <div id="wslots" aria-label="Weapons">
   <button data-w="sword"><svg viewBox="0 0 24 24"><path d="M5 19 L17 7 M15 5 L19 9 M7 15 L9 17 M4 20 L6 18" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg><span>Sword</span><kbd>1</kbd></button>
   <button data-w="bow"><svg viewBox="0 0 24 24"><path d="M6 3 C 18 7, 18 17, 6 21 M6 3 L6 21 M4 12 L20 12 M17 9 L20 12 L17 15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg><span>Bow <b id="wsA">12</b></span><kbd>2</kbd></button>
+  <button data-w="fire" id="wsFireBtn" style="display:none"><svg viewBox="0 0 24 24"><path d="M12 3 C 15 8, 18 10, 16 15 C 15 18, 13 19, 12 19 C 9 19, 7 17, 7 14 C 7 11, 9 10, 10 8 C 10 11, 11 12, 12 12 C 13 10, 12 6, 12 3 Z" fill="currentColor"/></svg><span>Fire <b id="wsF">0</b></span><kbd>4</kbd></button>
   <button data-w="sling"><svg viewBox="0 0 24 24"><path d="M5 4 C 8 10, 9 14, 12 17 C 15 14, 16 10, 19 4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="12" cy="18.5" r="2.6" fill="currentColor"/></svg><span>Sling <b id="wsS">6</b></span><kbd>3</kbd></button>
 </div>
 <div id="layoutBar" style="display:none">
@@ -207,7 +217,15 @@ body.touch .keys,body.touch #reticle{position:absolute;left:50%;top:50%;width:46
 body.touch .tl{left:calc(8px + env(safe-area-inset-left));top:8px;width:min(250px,36vw);gap:6px}
 body.touch .rank{padding:4px 10px 4px 8px;gap:8px}body.touch .rank b{font-size:15px}body.touch .rank small{font-size:11px}
 body.touch .flagicon{width:20px;height:24px}
-body.touch .objs{padding:6px 10px;font-size:12px}body.touch .objs .now{font-size:12.5px;margin:0;padding-left:7px}body.touch .objs .bonus{display:none}
+body.touch .objs{padding:6px 10px;font-size:12px}body.touch .objs .hint{font-size:12.5px;color:var(--quiet);padding-left:12px;margin:-2px 0 6px;line-height:1.35}
+body.touch .objs .hint{font-size:11px;margin:2px 0 0;padding-left:10px}
+#chapter{position:fixed;left:50%;top:22%;transform:translate(-50%,-10px);z-index:5;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s,transform .6s;max-width:min(640px,90vw)}
+#chapter.on{opacity:1;transform:translate(-50%,0)}
+#chapter small{display:block;font:700 12px Mukta,sans-serif;letter-spacing:.2em;text-transform:uppercase;color:var(--amber)}
+#chapter b{display:block;font:700 34px 'Tiro Devanagari Marathi',Georgia,serif;color:#fff;text-shadow:0 2px 14px rgba(0,0,0,.8);margin:2px 0 6px}
+#chapter span{display:block;font:500 15px Mukta,sans-serif;color:var(--ink);text-shadow:0 1px 8px rgba(0,0,0,.9)}
+body.touch #chapter{top:30%}body.touch #chapter b{font-size:24px}body.touch #chapter span{font-size:13px}
+.objs .now{font-size:12.5px;margin:0;padding-left:7px}body.touch .objs .bonus{display:none}
 body.touch .compass{top:8px;width:min(280px,32vw);height:26px}body.touch .compass span{top:2px}
 #wslots{position:fixed;left:16px;bottom:132px;z-index:4;display:none;gap:6px;padding:5px;border-radius:12px;background:rgba(9,12,30,.55);border:1px solid rgba(255,196,107,.25)}
 body.show-ws #wslots{display:flex}
@@ -301,7 +319,7 @@ body.touch #bossBar{top:44px}
     <span><kbd>Click</kbd> sword combo · <kbd>Right-click</kbd>/<kbd>Q</kbd> shield and parry · <kbd>F</kbd> roll</span>
     <span><kbd>C</kbd> crouch · <kbd>B</kbd> weapon · <kbd>G</kbd> squad orders · <kbd>E</kbd> use</span>
   </div>
-  <div class="btns"><button class="go" id="resumeBtn">Continue</button><button class="go alt" id="cpBtn">Last checkpoint</button><button class="go alt" id="leaveBtn">Leave mission</button><button class="go alt" id="gfxBtn">Graphics: Best</button><button class="go alt" id="soundBtn">Sound: On</button><button class="go alt tc" id="layoutBtn">Controls layout</button></div>
+  <div class="btns"><button class="go" id="resumeBtn">Continue</button><button class="go alt" id="cpBtn">Last checkpoint</button><button class="go alt" id="leaveBtn">Leave mission</button><button class="go alt" id="gfxBtn">Graphics: Best</button><button class="go alt" id="soundBtn">Sound: On</button><button class="go alt" id="voiceBtn">Voice: Marathi</button><button class="go alt tc" id="layoutBtn">Controls layout</button></div>
 </div></div>
 <div class="screen" id="dead" style="display:none"><div class="panel" style="max-width:540px">
   <h1 id="deadTitle">वीरगती</h1>

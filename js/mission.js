@@ -4,9 +4,11 @@ import { PI, TAU, clamp, lerp, sstep, wrap, rng, H, FORT, FORTS, SITES, OUTPOSTS
 import { MAT, setBeacon, flagPole } from './world.js';
 import { makeRig, animateRig, LOOKS, makeCow, animateCow } from './chars.js';
 import { los } from './world.js';
+import { initEquip, updateEquip, dismissArmyNow, removeDisguise, armySize } from './equip.js';
 import { createPlayer, makeGuard, clearGuards, createAlly, clearAllies, alertGuard, kill, flatDist, ensureHorse, mountHorse, removeEntity, makeBeast } from './actors.js';
 import { sfx, musicLevel } from './audio.js';
-import { toast, addIzzat, subtitle } from './hud.js';
+import { toast, addIzzat, subtitle, chapter } from './hud.js';
+import { voiceDur, speak } from './voice.js';
 
 const $ = id => document.getElementById(id);
 const P = () => G.player;
@@ -32,7 +34,18 @@ function tapUse(x, z, r, label) { if (!near(x, z, r)) return false; prompt('E ·
 
 // ---------------- cutscenes ----------------
 let cs = null;
-export function playCutscene(def) { cs = Object.assign({ time: 0, fired: 0 }, def); G.mode = 'cutscene'; $('skip').style.display = 'block'; }
+export function playCutscene(def) {
+  // stretch the scene so every Marathi line has time to finish
+  if (def.subs && def.subs.length) {
+    let shift = 0; const D0 = def.dur;
+    def.subs.forEach((sb, i) => {
+      sb.t += shift; const need = voiceDur(sb.who, sb.text) + .6, nx = def.subs[i + 1];
+      const gap = (nx ? nx.t + shift : D0 + shift) - sb.t; if (need > gap) shift += need - gap;
+      sb.dur = Math.max(sb.dur || 4.4, need);
+    });
+    if (shift > 0) { const k = (D0 + shift) / D0; def.keys = def.keys.map(q => Object.assign({}, q, { t: q.t * k })); def.dur = D0 + shift; }
+  }
+  cs = Object.assign({ time: 0, fired: 0 }, def); G.mode = 'cutscene'; $('skip').style.display = 'block'; }
 export function updateCutscene(dt) {
   if (!cs) return;
   cs.time += dt;
@@ -47,11 +60,12 @@ export function updateCutscene(dt) {
 export const inCutscene = () => !!cs;
 // orbit shot around a place, with narration
 function orbitShot(cx, cz, lines, onEnd, { r = 40, h = 22, dur } = {}) {
-  const y = H(cx, cz), D = dur || Math.max(8, lines.length * 4.4 + 1);
+  const times = []; let tt = .5; for (const l of lines) { times.push(tt); tt += Math.max(4.4, voiceDur(l[0], l[1]) + .7); }
+  const y = H(cx, cz), D = dur || Math.max(8, tt + .5);
   playCutscene({
     dur: D,
     keys: [{ t: 0, pos: [cx + r, y + h, cz + r * .3], look: [cx, y + 3, cz] }, { t: D / 2, pos: [cx - r * .2, y + h * .8, cz + r], look: [cx, y + 4, cz] }, { t: D, pos: [cx - r, y + h * 1.2, cz + r * .2], look: [cx, y + 3, cz] }],
-    subs: lines.map((l, i) => ({ t: .5 + i * 4.4, who: l[0], text: l[1] })), onEnd,
+    subs: lines.map((l, i) => ({ t: times[i], who: l[0], text: l[1], dur: Math.max(4.4, voiceDur(l[0], l[1]) + .5) })), onEnd,
   });
 }
 
@@ -61,7 +75,7 @@ function startTalk(npc, lines, onEnd) { talk = { npc, lines, i: -1, t: 0, onEnd 
 function nextLine() {
   talk.i++; talk.t = 0;
   if (talk.i >= talk.lines.length) { const e = talk.onEnd; talk = null; subtitle(null, null); G.mode = 'play'; e && e(); return; }
-  const [who, text] = talk.lines[talk.i]; subtitle(who, G.touchMode ? text.replace('Press G', 'Tap Squad').replace('press H', 'tap Horse').replace('Press H', 'Tap Horse') : text, 30); sfx.ui();
+  const [who, text] = talk.lines[talk.i]; talk.vd = voiceDur(who, text); speak(who, text); subtitle(who, G.touchMode ? text.replace('Press G', 'Tap Army').replace('press H', 'tap Horse').replace('Press H', 'Tap Horse') : text, 30, false); sfx.ui();
 }
 export function updateTalk(dt) {
   if (!talk) return;
@@ -74,7 +88,7 @@ export function updateTalk(dt) {
   const want = new THREE.Vector3(mx + Math.sin(side) * 3.6, my + 1.85, mz + Math.cos(side) * 3.6);
   G.camera.position.lerp(want, 1 - Math.exp(-3 * dt)); G.camera.lookAt(mx, my + 1.45, mz);
   if ((G.pressed.KeyE || G.pressed.Space || G.pressed.Enter || G.pressed.attack) && talk.t > .3) nextLine();
-  else if (talk.t > 8) nextLine();
+  else if (talk.t > Math.max(8, (talk.vd || 0) + 1.2)) nextLine();
 }
 
 // ---------------- NPCs (mission givers, villagers) ----------------
@@ -614,7 +628,8 @@ function cleanupMission() {
   G.hooks.marchEnd = null; G.hooks.guardDown = null; G.hooks.mAlarm = null;
 }
 function startMission(def, cp = 0, dead = []) {
-  abandonAdventure();
+  abandonAdventure(); dismissArmyNow(); removeDisguise(); G.objHint = '';
+  if (!cp) setTimeout(() => chapter(def.year + ' · ' + def.place, def.title, def.stages[0].text), 600);
   cleanupMission();
   const first = !G.mission || G.mission.def !== def;
   G.mission = G.mission && G.mission.def === def ? Object.assign(G.mission, { stage: cp, data: { dead: def.keepDead ? dead : [] } }) : { def, stage: cp, cp, data: { dead: [] }, bonus: Object.fromEntries((def.bonuses || []).map(b => [b.id, { ...b, state: 'ok' }])), saved: null };
@@ -653,6 +668,7 @@ export function abandonMission() {
   enterFreeRoam();
 }
 export function failMission(reason) {
+  removeDisguise();
   if (G.mode !== 'play') return;
   G.mode = 'dead';
   setTimeout(() => {
@@ -685,6 +701,7 @@ export function onAlarm() {
   }
 }
 function winMission() {
+  removeDisguise();
   const m = G.mission, def = m.def;
   G.mode = 'won';
   def.finish && def.finish();
@@ -782,7 +799,7 @@ export function startGame(fresh) {
   // villagers and Aaba at the chowk
   G.world.aaba = makeNpc(LOOKS.aaba, h.x + 1, h.z + 2.5, 1, 'Aaba');
   for (let i = 0; i < 5; i++) { const n = makeNpc(LOOKS.villager(i), h.x + [-10, 9, -4, 14, -14][i], h.z + [4, -4, -10, 8, -2][i], i, 'Villager'); n.villager = true; }
-  makePickups(); makeVillageLife();
+  makePickups(); makeVillageLife(); initEquip();
   $('izzat').textContent = G.izzat;
   if (G.progress.horse) { const s = G.world.stable; ensureHorse(s.x, s.z); }
   enterFreeRoam();
@@ -846,7 +863,7 @@ export function updateMission(dt) {
     // rest at home
     const home = { x: SITES.hub.x - 14, z: SITES.hub.z - 7.6 };
     const dayNow = G.tod > 6 && G.tod < 18;
-    if (tapUse(home.x, home.z, 2.2, `Rest at home: heal, save and sleep until ${dayNow ? 'night' : 'morning'}`)) { G.tod = dayNow ? 20.5 : 7; P().hp = 100; P().stones = Math.max(P().stones, 6); P().arrows = Math.max(P().arrows, 12); saveProgress(); sfx.checkpoint(); toast(`You slept until ${dayNow ? 'night' : 'morning'}. Progress saved.`, 'good'); }
+    if (tapUse(home.x, home.z, 2.2, `Rest at home: heal, save and sleep until ${dayNow ? 'night' : 'morning'}`)) { G.tod = dayNow ? 20.5 : 7; removeDisguise(); if (P().fireArrows !== undefined) P().fireArrows = Math.max(P().fireArrows, 6); P().hp = 100; P().stones = Math.max(P().stones, 6); P().arrows = Math.max(P().arrows, 12); saveProgress(); sfx.checkpoint(); toast(`You slept until ${dayNow ? 'night' : 'morning'}. Progress saved.`, 'good'); }
     updateOutposts();
     updateAdventures(dt);
   }
@@ -857,7 +874,10 @@ export function updateMission(dt) {
   else if (P().riding && !promptText) { prompt('E · Get off the horse'); if (G.pressed.KeyE) mountHorse(false); }
   updatePickups(dt);
   // squad orders
-  if (G.pressed.KeyG && G.allies.some(a => a.squad && !a.dead)) { G.squadMode = G.squadMode === 'follow' ? 'hold' : 'follow'; toast(G.squadMode === 'hold' ? 'Squad: hold here and stay low' : 'Squad: follow me', 'good'); sfx.ui(); }
+  // equipment actions win over the soft 'defeat the guards' style hints
+  if (promptText && /^(Defeat the guards|Deal with|Bhakri \()/.test(promptText)) promptText = null;
+  updateEquip(dt, { prompt, holdUse, hasPrompt: () => !!promptText });
+  if (G.mission && G.pressed.KeyG && G.allies.some(a => a.squad && !a.dead)) { G.squadMode = G.squadMode === 'follow' ? 'hold' : 'follow'; toast(G.squadMode === 'hold' ? 'Squad: hold here and stay low' : 'Squad: follow me', 'good'); sfx.ui(); }
   // prompt ui
   G.promptOn = !!promptText && !/^(Bhakri \(|Deal with|Defeat the guards)/.test(promptText);
   const pr = $('prompt');
@@ -924,11 +944,15 @@ const ADVS = [
         G.targets.push({ isTarget: true, pos: new THREE.Vector3(x, H(x, z), z), base: [x, z], m, disc, dead: false, moving: i >= 3, ph: i });
       });
       a.time = 45; a.hits = 0; a.keepArrows = P().arrows; P().arrows = 10; a.started = false;
+      // a glowing ring marks where to stand
+      a.ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2, 32).rotateX(-PI / 2), new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: .8, fog: false })); a.ring.position.set(a.shoot.x, H(a.shoot.x, a.shoot.z) + .08, a.shoot.z); G.scene.add(a.ring);
       G.hooks.targetHit = t => { if (t.dead || !a.started) return; t.dead = true; a.hits++; sfx.thud(); toast(`Hit! ${a.hits}/5`, 'good'); };
     },
     at: a => a.started ? G.targets.find(t => !t.dead)?.pos : a.shoot,
+    hint: a => !a.started ? 'Walk into the glowing ring next to Bahirji. The contest starts when you step in.' : (G.touchMode ? 'Hold Aim+Shoot, slide onto a straw target, lift to shoot.' : 'Hold right-click to aim, click to shoot.') + ' Lead the moving ones a little.',
+    area: null,
     update(a, dt) {
-      if (!a.started) { G.objText = 'Stand at the shooting mark next to Bahirji'; if (near(a.shoot.x, a.shoot.z, 3)) { a.started = true; subtitle('Bahirji Naik', 'Begin! Hold aim, and lead the moving ones.', 3); sfx.horn(); if (P().weapon !== 'bow') { P().weapon = 'bow'; } } return; }
+      if (!a.started) { G.objText = 'Stand at the shooting mark next to Bahirji'; a.ring.material.opacity = .55 + Math.sin(G.clock * 4) * .3; if (near(a.shoot.x, a.shoot.z, 3)) { a.started = true; a.ring.visible = false; subtitle('Bahirji Naik', 'Begin! Hold aim, and lead the moving ones.', 3); sfx.horn(); if (P().weapon !== 'bow') { P().weapon = 'bow'; } } return; }
       a.time -= dt;
       for (const t of G.targets) {
         if (t.moving && !t.dead) { const s = Math.sin(G.clock * 1.4 + t.ph) * 4; t.pos.set(t.base[0] + Math.cos(a.ang) * s, t.pos.y, t.base[1] - Math.sin(a.ang) * s); t.m.position.x = t.pos.x; t.m.position.z = t.pos.z; }
@@ -940,7 +964,7 @@ const ADVS = [
     },
     win(a) { G.progress.bowUp = true; addIzzat(150, 'Archery contest won'); subtitle('Bahirji Naik', 'Shabaas! Take my war bow. Its arrows strike twice as hard.', 5); },
     fail() { subtitle('Bahirji Naik', 'Not bad, but not good enough. Come back and try again.', 4); },
-    end(a) { for (const t of G.targets || []) G.scene.remove(t.m); G.targets = []; G.hooks.targetHit = null; P().arrows = Math.max(P().arrows, a.keepArrows || 12); },
+    end(a) { if (a.ring) G.scene.remove(a.ring); for (const t of G.targets || []) G.scene.remove(t.m); G.targets = []; G.hooks.targetHit = null; P().arrows = Math.max(P().arrows, a.keepArrows || 12); },
   },
   {
     id: 'letter', title: 'Raje\'s urgent letter', who: 'Harkara Mahadji', look: 'harkara', off: [10, -14], need: () => G.progress.horse,
@@ -955,6 +979,7 @@ const ADVS = [
       if (!P().riding) { callHorseQuiet(); }
     },
     at: a => a.rings[a.i],
+    hint: () => (P().riding ? 'Gallop' : (G.touchMode ? 'Tap Horse to call your horse, then ride' : 'Press H to call your horse, E to mount, Shift to gallop')) + ' through each glowing ring. Every ring adds 6 seconds.',
     update(a, dt) {
       a.time -= dt;
       const r = a.rings[a.i]; r.r.rotation.y += dt;
@@ -972,6 +997,8 @@ const ADVS = [
     talk: [['Ganpat the shepherd', 'Raghoji, save us! A man-eating tiger lives in the Kumbhe forest, west of the village. It took my goats, and last week a woodcutter.'], ['Ganpat the shepherd', 'It is fast, and it pounces. Use your bow from far away, and roll aside when it leaps. Hunt it best by day.']],
     start(a) { a.tiger = makeBeast(-205, 118, { hp: 14, name: 'Man-eater of Kumbhe', tag: 'adv' }); },
     at: a => a.tiger.state === 'chase' ? null : { x: -205, z: 118 },
+    hint: a => a.tiger.state === 'chase' ? 'It is coming! Roll (' + (G.touchMode ? 'Roll' : 'F') + ') sideways when it leaps, then strike or shoot. Fire arrows work well.' : 'Search the orange circle on the map. Go by day if you can; crouch to get close, or shoot from far.',
+    area: a => a.tiger.state === 'chase' ? null : { x: -205, z: 118, r: 30 },
     update(a) { G.objText = a.tiger.state === 'chase' ? 'Kill the man-eater! Roll (F) away from its pounce' : 'Hunt the man-eater in the Kumbhe forest'; if (a.tiger.dead) return 'win'; },
     win() { addIzzat(250, 'The man-eater is dead'); subtitle('', 'The man-eater is dead. Ganpat\'s village can sleep again. They will sing of you for years.', 5); },
     end(a) { if (a.tiger) setTimeout(() => { const i = G.guards.indexOf(a.tiger); if (i >= 0) { removeEntity(a.tiger); G.guards.splice(i, 1); } }, 20000); },
@@ -985,6 +1012,7 @@ const ADVS = [
       const c = makeNpc(ADV_LOOKS.captive, o.x + 3.5, o.z - 1.5, PI, 'Tukaram'); c.pose = { crouch: true }; a.cap = c; advNpcs.push(c);
     },
     at: a => a.freed ? { x: SITES.hub.x - 6, z: SITES.hub.z + 13 } : a.cap.pos,
+    hint: a => a.freed ? 'Tukaram runs home. Go back to Sakhubai in the village.' : 'He is tied up at the Koyna ford camp. Silence or drive off the guards, then hold ' + (G.touchMode ? 'Use' : 'E') + ' next to him to cut the ropes. A rope or a disguise can help you get in.',
     update(a) {
       const c = a.cap;
       if (!a.freed) {
@@ -1013,7 +1041,7 @@ function placeAdvGivers() {
     if (A()[d.id] || !d.need()) continue;
     const n = makeNpc(ADV_LOOKS[d.look], h.x + d.off[0], h.z + d.off[1], Math.atan2(-d.off[0], -d.off[1]), d.who);
     n.advGiver = d; advNpcs.push(n);
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: BANG, depthTest: false, transparent: true, fog: false })); s.scale.set(.55, .55, 1); s.position.y = 2.45; n.rig.root.add(s); n.bang = s;
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: BANG, depthTest: false, transparent: true, fog: false, sizeAttenuation: false })); s.scale.set(.045, .045, 1); s.position.y = 2.45; n.rig.root.add(s); n.bang = s;
   }
 }
 function makeVillageLife() {
@@ -1051,7 +1079,7 @@ const lerpYaw = (a, b, k) => { let d = ((b - a + PI) % TAU + TAU) % TAU - PI; re
 function startAdv(d, npc) {
   adv = { def: d, npc };
   d.start(adv);
-  toast('Adventure: ' + d.title, 'good');
+  chapter('Side adventure', d.title, d.hint ? d.hint(adv) : '');
   if (npc.bang) npc.bang.visible = false;
 }
 function endAdv(result) {
@@ -1097,9 +1125,15 @@ function updateRaids(dt) {
   defs.forEach((d, i) => makeGuard(d, i));
   toast('Bandits ahead are robbing a trader!', 'bad'); sfx.spot();
 }
+export function advArea() { return adv && adv.def.area ? adv.def.area(adv) : null; }
 export function advTarget() { if (adv) return adv.def.at(adv) || null; if (raid) return { x: raid.x, z: raid.z }; return null; }
 export function advMarkers() { return advNpcs.filter(n => n.advGiver).map(n => ({ x: n.pos.x, z: n.pos.z, name: n.advGiver.title })); }
 function updateAdventures(dt) {
+  // the saffron light always points at what to do next, and a hint says how
+  if (!G.mission) {
+    const t = objectiveTarget(); setBeacon(t && Math.hypot(t.x - P().pos.x, t.z - P().pos.z) > 12 ? t : null);
+    G.objHint = adv ? (adv.def.hint ? adv.def.hint(adv) : '') : raid ? 'Kill the bandits around the trader before they kill him.' : advNpcs.some(n => n.advGiver) ? `Side adventures: villagers with a yellow ! need help (see the minimap). ${G.touchMode ? 'Army button' : 'G'}: call your army.` : '';
+  }
   if (G.mission) return;
   if (adv) {
     const r = adv.def.update(adv, dt);

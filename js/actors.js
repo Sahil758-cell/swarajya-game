@@ -18,7 +18,7 @@ function base(kind, look, x, z, extra) {
   rig.root.position.copy(e.pos);
   return e;
 }
-export function removeEntity(e) { G.scene.remove(e.rig.root); }
+export function removeEntity(e) { G.scene.remove(e.rig.root); if (e.mount) { G.scene.remove(e.mount.rig.root); e.mount = null; } }
 
 // ===================== PLAYER =====================
 export function createPlayer(x, z, yaw) {
@@ -77,16 +77,21 @@ function showWeapon(p, dt) {
   }
 }
 export function setWeapon(w) {
-  const p = G.player; if (!p || p.weapon === w || p.dead) return;
-  p.weapon = w; announceWeapon();
+  const p = G.player; if (!p || p.dead) return;
+  if (w === 'fire') { if (p.fireArrows === undefined) { toast('You have no fire arrows yet'); return; } if (p.weapon === 'bow' && p.fireArrow) return; p.weapon = 'bow'; p.fireArrow = true; }
+  else { if (p.weapon === w && !p.fireArrow) return; p.weapon = w; p.fireArrow = false; }
+  announceWeapon();
 }
 function announceWeapon() {
   const p = G.player;
-  toast(p.weapon === 'bow' ? `Bow · ${p.arrows} arrows. ${G.touchMode ? 'Hold Aim+Shoot, slide to aim, lift to fire' : 'Hold right-click to aim, click to shoot'}` : p.weapon === 'sling' ? `Sling · ${p.stones} stones. Aim to throw a distraction` : 'Sword', 'good');
+  toast(p.weapon === 'bow' && p.fireArrow ? `Fire arrows · ${p.fireArrows}. Shoot tents to burn them, red barrels to blow them up` : p.weapon === 'bow' ? `Bow · ${p.arrows} arrows. ${G.touchMode ? 'Hold Aim+Shoot, slide to aim, lift to fire' : 'Hold right-click to aim, click to shoot'}` : p.weapon === 'sling' ? `Sling · ${p.stones} stones. Aim to throw a distraction` : 'Sword', 'good');
   sfx.ui();
 }
 function cycleWeapon() {
-  const p = G.player; p.weapon = WEAPONS[(WEAPONS.indexOf(p.weapon) + 1) % 3];
+  // sword → bow → fire arrows (once you have them) → sling
+  const p = G.player;
+  if (p.weapon === 'bow' && !p.fireArrow && p.fireArrows !== undefined) { p.fireArrow = true; announceWeapon(); return; }
+  p.fireArrow = false; p.weapon = WEAPONS[(WEAPONS.indexOf(p.weapon) + 1) % 3];
   announceWeapon();
 }
 // what the centre of the screen points at
@@ -138,9 +143,10 @@ const arrowMat = new THREE.MeshLambertMaterial({ color: 0xc8b48a }), tipMat = ne
 G.arrows = [];
 function shootArrow() {
   const p = G.player;
-  if (p.arrows <= 0) { toast('No arrows left. Find a bundle or rest at home'); return; }
+  if (p.fireArrow && (p.fireArrows || 0) <= 0) { p.fireArrow = false; toast('No fire arrows left', 'bad'); }
+  if (!p.fireArrow && p.arrows <= 0) { toast('No arrows left. Find a bundle or rest at home'); return; }
   if (p.bowCD > 0 || p.roll) return;
-  p.bowCD = .7; p.arrows--; G.stats.arrows = (G.stats.arrows || 0) + 1;
+  p.bowCD = .7; if (p.fireArrow) p.fireArrows--; else p.arrows--; G.stats.arrows = (G.stats.arrows || 0) + 1;
   const info = aimRay(140), aim = info.point;
   const cam = G.camera, cd = new THREE.Vector3(); cam.getWorldDirection(cd);
   const start = cam.position.clone().addScaledVector(cd, cam.position.distanceTo(p.pos) + .3);
@@ -150,7 +156,9 @@ function shootArrow() {
   const vel = new THREE.Vector3((aim.x - start.x) / T, (aim.y - start.y) / T + .5 * g * T, (aim.z - start.z) / T);
   const m = new THREE.Group(); m.add(new THREE.Mesh(arrowGeo, arrowMat), new THREE.Mesh(tipGeo, tipMat), new THREE.Mesh(fletchGeo, fletchMat));
   m.position.copy(start); G.scene.add(m);
-  G.arrows.push({ m, vel, t: 0, stuck: 0 });
+  const ar = { m, vel, t: 0, stuck: 0 };
+  if (p.fireArrow) { ar.fire = true; ar.noPick = true; G.hooks.fireArrow?.(m); }
+  G.arrows.push(ar);
   if (!p.riding) p.yaw = Math.atan2(f.x, f.z);
   sfx.bow();
 }
@@ -195,6 +203,7 @@ function updateArrows(dt) {
     if (hit) {
       if (hit.isTarget) { G.hooks.targetHit?.(hit); sfx.thud(); a.stuck = 25; a.noPick = true; continue; }
       arrowHit(hit, head);
+      if (a.fire) G.hooks.fireLand?.(a.m.position.x, a.m.position.y, a.m.position.z, hit);
       // the arrow stays in the body; you can pull it out once the enemy is down
       const root = hit.rig && hit.rig.root;
       if (root) { root.updateMatrixWorld(); root.worldToLocal(a.m.position); const q0 = a.m.quaternion.clone(); a.m.quaternion.copy(root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q0)); root.add(a.m); a.on = hit; a.stuck = ARROW_STAY; }
@@ -204,6 +213,7 @@ function updateArrows(dt) {
     if (q.y < H(q.x, q.z) || !los(px, py, pz, q.x, q.y, q.z) || a.t > 4) {
       G.lastArrowStop = [Math.round(q.x), +q.y.toFixed(1), Math.round(q.z), q.y < H(q.x, q.z) ? 'ground' : a.t > 4 ? 'time' : 'blocked'];
       a.stuck = ARROW_STAY; sfx.thud(); G.noises.push({ x: q.x, z: q.z, r: 4, by: null, soft: true });
+      if (a.fire) G.hooks.fireLand?.(q.x, q.y, q.z, null);
       // an arrow that hits a wall or tree high up drops to the ground below it
       const gy = H(q.x, q.z);
       if (q.y > gy + 2.2) { q.set(px, H(px, pz) + .15, pz); a.m.rotation.set(PI / 2 - .25, Math.random() * 6, 0); }
@@ -275,6 +285,7 @@ function updateHorse(dt, dx, dz, moving, runKey) {
 export function updatePlayer(dt) {
   const p = G.player, live = G.mode === 'play', k = live ? G.keys : {}, pr = live ? G.pressed : {}, pos = p.pos;
   if (p.dead) { if (p.riding) mountHorse(false); animateRig(p.rig, { dead: true }, dt); p.rig.root.position.copy(pos); return; }
+  if (G.hooks.playerOverride && G.hooks.playerOverride(p, dt)) return;
   const cy = G.cam.yaw, f = V1.set(Math.sin(cy), 0, Math.cos(cy)), r = V2.set(-Math.cos(cy), 0, Math.sin(cy));
   let dx = 0, dz = 0;
   if (k.KeyW) { dx += f.x; dz += f.z; } if (k.KeyS) { dx -= f.x; dz -= f.z; }
@@ -532,6 +543,12 @@ function visibilityOf(e) {
   const L = lightAt(e.pos.x, e.pos.y + 1, e.pos.z);
   return (.3 + .9 * L) * (e.crouch ? .55 : 1) * (e.running ? 1.35 : 1) * (e.climbing ? .85 : 1) * (e.riding ? 1.7 : 1);
 }
+function disguiseMul(g) {
+  const p = G.player, d = flatDist(g.pos, p.pos);
+  if (p.atk || p.aiming || p.rope || (p.running && d < 14) || p.crouch && d < 10) return 1; // acting strange gives you away
+  if (d < (g.type === 'officer' || g.type === 'boss' ? 6 : 3)) return .9;               // too close: they look at your face
+  return .05;
+}
 function sees(g, e, vis) {
   if (e.dead) return -1;
   const dx = e.pos.x - g.pos.x, dz = e.pos.z - g.pos.z, d = Math.hypot(dx, dz);
@@ -582,6 +599,30 @@ function updateBeast(g, dt) {
   r.root.position.copy(g.pos); r.root.rotation.y = g.yaw;
   r.cloth.emissive.setRGB(g.hitT > 0 ? .5 : 0, 0, 0);
 }
+// ===================== RIDERS =====================
+// any ally or guard can ride: the horse is drawn under them and they move faster
+export function giveMount(e, mul = 2.4) {
+  if (!e.mount) { const rig = makeHorse(); G.scene.add(rig.root); e.mount = { rig, mul, on: true, yaw: e.yaw, pos: e.pos.clone() }; }
+  e.mount.on = true; e.mount.mul = mul; e.mount.fleeT = 0; e.mount.rig.root.visible = true; e.mount.pos.copy(e.pos);
+}
+export function takeMount(e) { if (e.mount) { e.mount.on = false; e.mount.rig.root.visible = false; } }
+function drawMount(e, dt) {
+  const m = e.mount; if (!m.on) return;
+  m.rig.root.visible = e.rig.root.visible;
+  m.pos.copy(e.pos); m.yaw = e.yaw;
+  animateHorse(m.rig, e.speed || 0, dt);
+  m.rig.root.position.copy(m.pos); m.rig.root.rotation.y = m.yaw;
+  // the rider sits in the saddle
+  animateRig(e.rig, { ride: true, speed: 0, attack: e.atk ? { kind: e.atk.kind, p: e.atk.t / e.atk.dur } : null, hit: e.hitT > 0 ? e.hitT / .3 : 0 }, dt);
+  e.rig.root.position.set(m.pos.x, m.rig.body.position.y + m.pos.y + .1 - .97 + .52, m.pos.z); e.rig.root.rotation.y = e.yaw;
+}
+function dropMount(e, dt) {
+  const m = e.mount; if (!m.on) return;
+  // the rider falls off and the horse bolts
+  m.fleeT = (m.fleeT || 0) + dt;
+  if (m.fleeT < 4) { m.pos.x += Math.sin(m.yaw) * 9 * dt; m.pos.z += Math.cos(m.yaw) * 9 * dt; m.pos.y = H(m.pos.x, m.pos.z); animateHorse(m.rig, 9, dt); m.rig.root.position.copy(m.pos); m.rig.root.rotation.y = m.yaw; }
+  else takeMount(e);
+}
 export function alertGuard(g, who, level = 1) {
   if (g.dead) return;
   g.detect = Math.max(g.detect, level); g.lastSeen.copy(who.pos); g.target = who;
@@ -623,6 +664,7 @@ function navPoint(from, tx, tz) {
   return [tx, tz];
 }
 export function moveTo(e, tx, tz, speed, dt, face = true) {
+  if (e.mount && e.mount.on) speed *= e.mount.mul;
   [tx, tz] = navPoint(e.pos, tx, tz);
   const dx = tx - e.pos.x, dz = tz - e.pos.z, d = Math.hypot(dx, dz);
   if (d < .25) { e.speed = 0; return true; }
@@ -680,7 +722,7 @@ export function updateGuards(dt) {
     const r = g.rig;
     if (!g.active) continue;
     if (g.beast) { updateBeast(g, dt); continue; }
-    if (g.dead) { animateRig(r, { dead: true }, dt); r.root.position.copy(g.pos); r.root.rotation.y = g.yaw; continue; }
+    if (g.dead) { if (g.mount) dropMount(g, dt); animateRig(r, { dead: true }, dt); r.root.position.copy(g.pos); r.root.rotation.y = g.yaw; continue; }
     if (g.stun > 0) g.stun -= dt;
     if (g.hitT > 0) g.hitT -= dt;
     if (g.blockT > 0) g.blockT -= dt;
@@ -690,7 +732,7 @@ export function updateGuards(dt) {
     if (best) {
       g.lastSeen.copy(best.pos); g.lostT = 0;
       if (g.state !== 'chase') g.target = best;
-      const gain = (1.8 * (1 - bs) + .3) * (g.state === 'search' ? 1.5 : 1) * (g.state === 'sleep' ? .5 : 1);
+      const gain = (1.8 * (1 - bs) + .3) * (g.state === 'search' ? 1.5 : 1) * (g.state === 'sleep' ? .5 : 1) * (best === G.player && G.player.disguise ? disguiseMul(g) : 1);
       g.detect = Math.min(1, g.detect + dt * gain);
       if (g.state === 'sleep' && g.detect > .3) { g.state = 'suspicious'; g.susT = 0; sfx.huh(); }
     } else {
@@ -768,6 +810,7 @@ export function updateGuards(dt) {
       crouch: g.state === 'sleep', lookX: g.stun > 0 ? Math.sin(G.time * 6) * .3 : 0
     }, dt);
     r.root.position.copy(g.pos); r.root.rotation.y = g.yaw;
+    if (g.mount) drawMount(g, dt);
     if (g.state === 'sleep') r.root.position.y -= .25;
   }
   separate([...G.guards.filter(g => g.active), ...t0]);
@@ -789,7 +832,7 @@ export function updateAllies(dt) {
     const r = a.rig;
     const far = flatDist(a.pos, p.pos);
     r.root.visible = far < 190;
-    if (a.dead) { animateRig(r, { dead: true }, dt); r.root.position.copy(a.pos); r.root.rotation.y = a.yaw; continue; }
+    if (a.dead) { if (a.mount) dropMount(a, dt); animateRig(r, { dead: true }, dt); r.root.position.copy(a.pos); r.root.rotation.y = a.yaw; continue; }
     if (a.hitT > 0) a.hitT -= dt;
     if (a.atkCD > 0) a.atkCD -= dt;
     a.speed = 0; a.running = false; a.climbing = false;
@@ -837,8 +880,18 @@ export function updateAllies(dt) {
       else a.yaw = lerpAngle(a.yaw, p.yaw, dt * 3);
       const gg = grad(a.pos.x, a.pos.z); a.climbing = a.speed > 0 && Math.hypot(gg.x, gg.z) > 1;
     } else if (mode === 'assault' && a.rally) { moveTo(a, a.rally.x, a.rally.z, 5, dt); }
+    else if (mode === 'travel' && a.travel) {
+      // riders and messengers on the roads
+      if (a.travel.i >= a.travel.pts.length) { a.travel.pts.reverse(); a.travel.i = 1; }
+      const w = a.travel.pts[a.travel.i];
+      if (Math.hypot(w[0] - a.pos.x, w[1] - a.pos.z) < 2.5) a.travel.i++; else moveTo(a, w[0], w[1], a.travel.sp, dt);
+    } else if (mode === 'leave') {
+      // going home: walk away from the player
+      const ang = Math.atan2(a.pos.x - p.pos.x, a.pos.z - p.pos.z); moveTo(a, a.pos.x + Math.sin(ang) * 10, a.pos.z + Math.cos(ang) * 10, 5.5, dt); a.running = true;
+    }
     animateRig(r, { speed: a.speed, crouch: a.crouch, climb: a.climbing, attack: a.atk ? { kind: a.atk.kind, p: a.atk.t / a.atk.dur } : null, hit: a.hitT > 0 ? a.hitT / .3 : 0, guard: !!t && !a.atk && !cine, carry: r.shield ? null : 'spear' }, dt);
     r.root.position.copy(a.pos); r.root.rotation.y = a.yaw;
+    if (a.mount) drawMount(a, dt);
   }
 }
 
