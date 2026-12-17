@@ -238,7 +238,7 @@ const MISSIONS = [
       ['Moropant Pingle', 'Until then, take your bow and silence their sentries one by one. Nobody must raise the alarm early.'],
     ],
     bonuses: [{ id: 'sentries', text: 'Silence 3 sentries before the signal', pts: 150 }],
-    camp: { x: 405, z: -78 },
+    camp: { x: 416, z: -82 },
     setup(cp) {
       const c = this.camp;
       hero('Moropant Pingle', LOOKS.ally(1), 380, -40, { mode: 'hold', holdPos: [380, -40], hp: 400 });
@@ -281,19 +281,20 @@ const MISSIONS = [
   },
   // -------------------------------------------------- 2. JAWALI AMBUSH
   {
-    id: 'jawali', title: 'Ambush in the Jawali Jungle', year: 1659, place: 'Jawali jungle', rank: 3, time: 4.6, stealthy: true,
-    giver: { name: 'Netaji Palkar', look: LOOKS.ally(3), at: () => ({ x: 252, z: 128 }) },
+    id: 'jawali', title: 'Ambush in the Jawali Jungle', year: 1659, place: 'Jawali jungle', rank: 3, time: 5.2, timeRate: .012, stealthy: true,
+    giver: { name: 'Netaji Palkar', look: LOOKS.ally(3), at: () => ({ x: 250, z: 40 }) },
     brief: [
       ['Netaji Palkar', 'Afzal Khan is dead, but what is left of his army is fleeing through Jawali before dawn, with their supply carts.'],
-      ['Netaji Palkar', 'My men hide on the slope above the road. Join them and wait for the column to reach the narrow bend.'],
+      ['Netaji Palkar', 'My men hide on the slope above the road. Join them and wait. The column will come down the road from the west, on your right.'],
       ['Netaji Palkar', 'Strike first, and we will fall on them like the monsoon. Their sardar must not escape to Bijapur.'],
     ],
     bonuses: [{ id: 'unseen', text: 'Strike before they see you', pts: 150 }],
     killZone: { x: 282, z: 72 },
     setup(cp) {
-      const line = [[262, 96], [270, 93], [278, 90], [286, 87], [294, 84], [302, 80]];
-      hero('Netaji Palkar', LOOKS.ally(3), 274, 98, { mode: 'hold', holdPos: [274, 98] });
-      line.forEach(([x, z], i) => createAlly('Mavala', i + 1, x, z, { extra: true, mode: 'hold', holdPos: [x, z] }));
+      // the hiding line runs along the slope SOUTH of the road, everyone facing the road
+      const face = Math.atan2(.53, .85), line = [[254, 69], [261, 65], [268, 60], [281, 52], [288, 48], [295, 44]];
+      hero('Netaji Palkar', LOOKS.ally(3), 274.5, 56, { mode: 'hold', holdPos: [274.5, 56], holdYaw: face, yaw: face });
+      line.forEach(([x, z], i) => createAlly('Mavala', i + 1, x, z, { extra: true, mode: 'hold', holdPos: [x, z], holdYaw: face, yaw: face }));
       this.data().carts = [];
     },
     data: () => G.mission.data,
@@ -321,10 +322,15 @@ const MISSIONS = [
       for (const c of G.mission.data.carts || []) { const l = c.lead; if (!l) continue; if (!l.dead) { const back = 2.2; c.g.position.set(l.pos.x - Math.sin(l.yaw) * back, H(l.pos.x, l.pos.z), l.pos.z - Math.cos(l.yaw) * back); c.g.rotation.y = l.yaw; } }
     },
     stages: [
-      { text: 'Join Netaji\'s men on the slope above the road and crouch', at: () => ({ x: 280, z: 90 }), update: () => near(280, 90, 9) && P().crouch },
+      { text: 'Join Netaji\'s men on the slope above the road and crouch', at: () => ({ x: 276, z: 58 }), update: () => near(276, 58, 9) && P().crouch },
       {
-        text: 'Wait for the column to reach the bend, then strike first', cp: true, at: () => MISSIONS[2].killZone,
-        enter() { MISSIONS[2].column(); toast('The column is coming. Stay low.', 'good'); },
+        text: 'Wait for the column to reach the bend, then strike first', cp: true, at: () => { const s = G.mission.data.sardar; return s && !s.dead && flatDist(s.pos, MISSIONS[2].killZone) > 25 ? s.pos : MISSIONS[2].killZone; },
+        enter() {
+          MISSIONS[2].column();
+          // turn the player and camera to face the road, looking up the road toward the column
+          const yaw = Math.atan2(.53, .85) - .8; P().yaw = yaw; G.cam.yaw = yaw; G.cam.pitch = .25;
+          toast('The column is coming down the road from your right. Stay low.', 'good');
+        },
         update() {
           const D = G.mission.data, s = D.sardar, kz = MISSIONS[2].killZone;
           if (!D.hinted && s && flatDist(s.pos, kz) < 22) { D.hinted = true; toast('Now! Strike!', 'good'); sfx.horn(); }
@@ -930,7 +936,7 @@ const ADVS = [
       }
       G.objText = `Archery contest: ${a.hits}/5 hits, ${Math.ceil(a.time)} s, ${P().arrows} arrows left (need 4)`;
       if (a.hits >= 4) return 'win';
-      if (a.time <= 0 || (P().arrows <= 0 && !G.arrows.length)) return 'fail';
+      if (a.time <= 0 || (P().arrows <= 0 && !G.arrows.some(r => !r.stuck))) return 'fail';
     },
     win(a) { G.progress.bowUp = true; addIzzat(150, 'Archery contest won'); subtitle('Bahirji Naik', 'Shabaas! Take my war bow. Its arrows strike twice as hard.', 5); },
     fail() { subtitle('Bahirji Naik', 'Not bad, but not good enough. Come back and try again.', 4); },

@@ -44,7 +44,7 @@ function addBow(p) {
 export const WEAPONS = ['sword', 'bow', 'sling'];
 function cycleWeapon() {
   const p = G.player; p.weapon = WEAPONS[(WEAPONS.indexOf(p.weapon) + 1) % 3];
-  toast(p.weapon === 'bow' ? `Bow · ${p.arrows} arrows. Hold ${G.touchMode ? 'Aim' : 'right-click'} to aim` : p.weapon === 'sling' ? `Sling · ${p.stones} stones. Aim to throw a distraction` : 'Sword', 'good');
+  toast(p.weapon === 'bow' ? `Bow · ${p.arrows} arrows. ${G.touchMode ? 'Hold Aim+Shoot, slide to aim, lift to fire' : 'Hold right-click to aim, click to shoot'}` : p.weapon === 'sling' ? `Sling · ${p.stones} stones. Aim to throw a distraction` : 'Sword', 'good');
   sfx.ui();
 }
 // what the centre of the screen points at
@@ -113,10 +113,29 @@ function shootArrow() {
   sfx.bow();
 }
 const AP = new THREE.Vector3();
+let picked = 0, pickT = 0;
+const ARROW_STAY = 180;
 function updateArrows(dt) {
+  const p = G.player;
+  if (pickT > 0) { pickT -= dt; if (pickT <= 0 && picked) { toast(`Picked up ${picked} arrow${picked > 1 ? 's' : ''} · ${p.arrows} in quiver`, 'good'); sfx.ui(); picked = 0; } }
+  // keep the world tidy: at most 60 arrows lying around
+  let n = 0; for (const a of G.arrows) if (a.stuck) n++;
+  if (n > 60) { const old = G.arrows.findIndex(a => a.stuck); if (old >= 0) { const a = G.arrows[old]; a.m.parent && a.m.parent.remove(a.m); G.arrows.splice(old, 1); } }
   for (let i = G.arrows.length - 1; i >= 0; i--) {
     const a = G.arrows[i];
-    if (a.stuck) { a.stuck -= dt; if (a.stuck <= 0) { G.scene.remove(a.m); G.arrows.splice(i, 1); } continue; }
+    if (a.stuck) {
+      a.stuck -= dt;
+      // arrows stay where they land for a few minutes: walk over one to take it back
+      const host = a.on, canTake = !a.noPick && (!host || host.dead);
+      if (canTake && p && !p.dead) {
+        a.m.getWorldPosition(AP);
+        if (Math.abs(AP.x - p.pos.x) < 1.6 && Math.abs(AP.z - p.pos.z) < 1.6 && Math.abs(AP.y - p.pos.y - .6) < 2.2) {
+          if (p.arrows < 40) { p.arrows++; picked++; pickT = .6; a.stuck = 0; }
+        }
+      }
+      if (a.stuck <= 0) { a.m.parent && a.m.parent.remove(a.m); G.arrows.splice(i, 1); }
+      continue;
+    }
     a.t += dt;
     const px = a.m.position.x, py = a.m.position.y, pz = a.m.position.z;
     a.vel.y -= 3 * dt; a.m.position.addScaledVector(a.vel, dt);
@@ -131,10 +150,22 @@ function updateArrows(dt) {
       const hx = px + sx * t - g.pos.x, hz = pz + sz * t - g.pos.z, hy = py + (q.y - py) * t, h = hOf(g);
       if (hx * hx + hz * hz < .3 && hy > g.pos.y && hy < g.pos.y + h + .1) { hit = g; head = !g.isTarget && hy > g.pos.y + (g.beast ? .8 : 1.55); break; }
     }
-    if (hit) { if (hit.isTarget) { G.hooks.targetHit?.(hit); sfx.thud(); a.stuck = 20; continue; } arrowHit(hit, head); G.scene.remove(a.m); G.arrows.splice(i, 1); continue; }
+    if (hit) {
+      if (hit.isTarget) { G.hooks.targetHit?.(hit); sfx.thud(); a.stuck = 25; a.noPick = true; continue; }
+      arrowHit(hit, head);
+      // the arrow stays in the body; you can pull it out once the enemy is down
+      const root = hit.rig && hit.rig.root;
+      if (root) { root.updateMatrixWorld(); root.worldToLocal(a.m.position); const q0 = a.m.quaternion.clone(); a.m.quaternion.copy(root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q0)); root.add(a.m); a.on = hit; a.stuck = ARROW_STAY; }
+      else { G.scene.remove(a.m); G.arrows.splice(i, 1); }
+      continue;
+    }
     if (q.y < H(q.x, q.z) || !los(px, py, pz, q.x, q.y, q.z) || a.t > 4) {
       G.lastArrowStop = [Math.round(q.x), +q.y.toFixed(1), Math.round(q.z), q.y < H(q.x, q.z) ? 'ground' : a.t > 4 ? 'time' : 'blocked'];
-      a.stuck = 15; sfx.thud(); G.noises.push({ x: q.x, z: q.z, r: 4, by: null, soft: true });
+      a.stuck = ARROW_STAY; sfx.thud(); G.noises.push({ x: q.x, z: q.z, r: 4, by: null, soft: true });
+      // an arrow that hits a wall or tree high up drops to the ground below it
+      const gy = H(q.x, q.z);
+      if (q.y > gy + 2.2) { q.set(px, H(px, pz) + .15, pz); a.m.rotation.set(PI / 2 - .25, Math.random() * 6, 0); }
+      else if (q.y < gy) q.y = gy + .05;
     }
   }
 }
@@ -700,7 +731,7 @@ export function updateGuards(dt) {
 // opts: { slot, mode: follow|assault|hold|guard, look, hero, extra (not part of your squad), hp, name, holdPos }
 export function createAlly(name, i, x, z, opts = {}) {
   const look = opts.look || LOOKS.ally(i);
-  const a = base('ally', look, x, z, { team: 0, name, hp: opts.hp || 80, maxHp: opts.hp || 80, slot: opts.slot || [0, -2], mode: opts.mode || 'follow', extra: !!opts.extra, hero: !!opts.hero, holdPos: opts.holdPos ? new THREE.Vector3(opts.holdPos[0], 0, opts.holdPos[1]) : null, target: null, yaw: opts.yaw || 0, range: opts.range || 14 });
+  const a = base('ally', look, x, z, { team: 0, name, hp: opts.hp || 80, maxHp: opts.hp || 80, slot: opts.slot || [0, -2], mode: opts.mode || 'follow', extra: !!opts.extra, hero: !!opts.hero, holdPos: opts.holdPos ? new THREE.Vector3(opts.holdPos[0], 0, opts.holdPos[1]) : null, target: null, yaw: opts.yaw || 0, holdYaw: opts.holdYaw, range: opts.range || 14 });
   G.allies.push(a); return a;
 }
 export function clearAllies(keepSquad = false) {
@@ -748,6 +779,7 @@ export function updateAllies(dt) {
     } else if (mode === 'hold' || mode === 'guard') {
       if (!a.holdPos) a.holdPos = a.pos.clone();
       moveTo(a, a.holdPos.x, a.holdPos.z, 2.3, dt); a.crouch = mode === 'hold';
+      if (a.holdYaw !== undefined && flatDist(a.pos, a.holdPos) < .8) faceTo(a, a.pos.x + Math.sin(a.holdYaw), a.pos.z + Math.cos(a.holdYaw), dt, 4);
     } else if (mode === 'follow') {
       const s = Math.sin(p.yaw), c = Math.cos(p.yaw), [ox, oz] = a.slot;
       const back = p.riding ? 1.8 : 1;

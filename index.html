@@ -40,7 +40,8 @@ kbd{font:600 12px Mukta,sans-serif;background:rgba(255,255,255,.14);border-radiu
 .compass span{position:absolute;top:4px;transform:translateX(-50%);font-size:13px;color:var(--quiet);font-weight:600}
 .compass .mk{color:var(--saffron);font-size:15px}
 .compass .dist{position:absolute;right:10px;top:5px;font-size:12px;color:var(--quiet)}
-#alarm{position:absolute;right:16px;top:14px;background:#7a140c;color:#fff;font-weight:800;padding:8px 14px;border-radius:8px;display:none;animation:blink 1s infinite}
+#minimap{position:absolute;right:16px;top:14px;width:176px;height:176px;border-radius:50%;box-shadow:0 4px 18px rgba(0,0,0,.45);pointer-events:auto;cursor:pointer}
+#alarm{position:absolute;right:16px;top:204px;background:#7a140c;color:#fff;font-weight:800;padding:8px 14px;border-radius:8px;display:none;animation:blink 1s infinite}
 @keyframes blink{50%{opacity:.6}}
 .bl{position:absolute;left:16px;bottom:16px;width:min(300px,60vw);display:flex;flex-direction:column;gap:8px}
 .bars{padding:10px 12px}
@@ -92,6 +93,7 @@ body.cine .lb{height:9vh}
     <div class="card objs" id="objs"></div>
   </div>
   <div class="card compass" id="compass"></div>
+  <canvas id="minimap" width="176" height="176" aria-label="Minimap, click to zoom"></canvas>
   <div class="card" id="bossBar"><b id="bossName"></b><div class="bar"><i id="bossHp"></i></div></div>
   <div id="alarm">BELL RINGING · Fort on alert</div>
   <div id="msgs"></div>
@@ -127,6 +129,13 @@ body.cine .lb{height:9vh}
   <button class="tb sm" id="b_horse">Horse</button>
   <button class="tb sm" id="b_map">Map</button>
   <button class="tb sm" id="tPause" aria-label="Pause">II</button>
+</div>
+<div id="layoutBar" style="display:none">
+  <b id="lyName">Strike</b>
+  <label>Size <input type="range" id="lySize" min="60" max="170" value="100"><span id="lySizeVal">100%</span></label>
+  <label>See-through <input type="range" id="lyOp" min="25" max="100" value="100"><span id="lyOpVal">100%</span></label>
+  <button id="lyReset">Reset</button><button id="lyCancel">Cancel</button><button id="lySave" class="pri">Save</button>
+  <small>Drag any button, the joystick or the minimap. Tap one to resize it.</small>
 </div>
 <div id="rotate"><div><b>Turn your phone sideways</b><br>Torna is best played in landscape.</div></div>
 
@@ -177,7 +186,7 @@ body.t-play .tb{display:grid}
 @keyframes usePulse{50%{box-shadow:0 0 6px rgba(255,138,30,.4)}}
 body.t-play:not(.t-use) #b_use{display:none}
 body.t-play.no-stones #b_weapon{display:none}
-#b_crouch{left:calc(22px + env(safe-area-inset-left));bottom:196px}
+#b_crouch{left:calc(150px + env(safe-area-inset-left));bottom:14px}
 #tPause,#b_map,#b_squad,#b_horse{top:8px;bottom:auto;width:46px;height:40px;border-radius:10px;font-size:11px}
 #tPause{right:calc(8px + env(safe-area-inset-right))}
 #b_map{right:calc(60px + env(safe-area-inset-right))}
@@ -195,11 +204,31 @@ body.touch .rank{padding:4px 10px 4px 8px;gap:8px}body.touch .rank b{font-size:1
 body.touch .flagicon{width:20px;height:24px}
 body.touch .objs{padding:6px 10px;font-size:12px}body.touch .objs .now{font-size:12.5px;margin:0;padding-left:7px}body.touch .objs .bonus{display:none}
 body.touch .compass{top:8px;width:min(280px,32vw);height:26px}body.touch .compass span{top:2px}
-body.touch .bl{left:auto;right:calc(8px + env(safe-area-inset-right));top:56px;bottom:auto;width:min(210px,27vw)}
+#layoutBar{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:12;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 12px;max-width:min(760px,96vw);background:rgba(9,12,30,.92);border:1px solid rgba(255,196,107,.5);border-radius:12px;padding:8px 12px;font:600 12px Mukta,sans-serif;color:var(--ink)}
+#layoutBar b{color:var(--amber);font-size:14px;min-width:70px}
+#layoutBar label{display:flex;align-items:center;gap:6px}#layoutBar input{width:110px;accent-color:#ff8a1e}
+#layoutBar button{font:700 12px Mukta,sans-serif;padding:6px 12px;border-radius:8px;border:1px solid rgba(255,196,107,.5);background:rgba(255,255,255,.06);color:var(--ink)}
+#layoutBar button.pri{background:#ff8a1e;color:#140c04;border-color:#ff8a1e}
+#layoutBar small{width:100%;text-align:center;color:var(--quiet);font-weight:500}
+.tb,#stick{opacity:var(--tbOpacity,1)}
+body.t-edit .tb{display:grid!important;visibility:visible!important}
+body.t-edit #stick{display:block;pointer-events:auto;opacity:1}
+body.t-edit #stickZone,body.t-edit #lookZone,body.t-edit #tapZone{display:none!important}
+body.t-edit #hud{display:block!important}
+body.t-edit #minimap{z-index:4}
+.selEdit{outline:3px dashed #ffc46b!important;outline-offset:4px}
+body.t-ranged #b_blk{display:none!important}
+body.t-edit.t-ranged #b_blk{display:grid!important}
+#b_atk.aimingBtn{background:rgba(255,138,30,.78);border-color:#fff}
+#b_atk.cancel{background:rgba(90,90,90,.8);border-color:#ff6a55}
+body.touch .bl{left:50%;right:auto;transform:translateX(-50%);top:40px;bottom:auto;width:min(380px,44vw)}
+body.touch .bars{display:grid;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:1fr;column-gap:10px;align-items:center}
+body.touch .bars .lbl:last-child{grid-row:1/3;flex-direction:column;align-items:flex-start;gap:0;font-size:10.5px}
+body.touch #minimap{top:54px;right:calc(12px + env(safe-area-inset-right));width:118px;height:118px}
 body.touch .bars{padding:5px 9px}body.touch .lbl{font-size:11px}body.touch .bar{height:6px;margin:1px 0 3px}
 body.touch .squad{display:none!important}
 body.touch #alarm{top:40px;right:auto;left:50%;transform:translateX(-50%);font-size:13px;padding:4px 10px}
-body.touch #msgs{top:20%}body.touch .msg{font-size:15px}
+body.touch #msgs{top:104px}body.touch .msg{font-size:15px}
 body.touch #prompt{bottom:auto;top:58%;font-size:14px;padding:6px 12px}
 body.touch #sub{font-size:15px;bottom:7%}
 body.touch #skip{display:none!important}
@@ -258,7 +287,7 @@ body.touch #bossBar{top:44px}
     <span><kbd>Click</kbd> sword combo · <kbd>Right-click</kbd>/<kbd>Q</kbd> shield and parry · <kbd>F</kbd> roll</span>
     <span><kbd>C</kbd> crouch · <kbd>B</kbd> weapon · <kbd>G</kbd> squad orders · <kbd>E</kbd> use</span>
   </div>
-  <div class="btns"><button class="go" id="resumeBtn">Continue</button><button class="go alt" id="cpBtn">Last checkpoint</button><button class="go alt" id="leaveBtn">Leave mission</button><button class="go alt" id="gfxBtn">Graphics: Best</button><button class="go alt" id="soundBtn">Sound: On</button></div>
+  <div class="btns"><button class="go" id="resumeBtn">Continue</button><button class="go alt" id="cpBtn">Last checkpoint</button><button class="go alt" id="leaveBtn">Leave mission</button><button class="go alt" id="gfxBtn">Graphics: Best</button><button class="go alt" id="soundBtn">Sound: On</button><button class="go alt tc" id="layoutBtn">Controls layout</button></div>
 </div></div>
 <div class="screen" id="dead" style="display:none"><div class="panel" style="max-width:540px">
   <h1 id="deadTitle">वीरगती</h1>

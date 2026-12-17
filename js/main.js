@@ -5,12 +5,13 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { G, RANKS, loadProgress, resetProgress, saveProgress } from './state.js';
 import { PI, clamp, lerp, wrap, H, FORTS, buildHeightGrid } from './util.js';
-import { buildWorld, updateWorld, MOON_DIR, SUN_DIR, LIGHT_DIR, setTime, lightAt, inGapF, los } from './world.js';
+import { buildWorld, updateWorld, MOON_DIR, SUN_DIR, LIGHT_DIR, setTime, lightAt, inGapF, los, inCrown } from './world.js';
 import { updateActors, aimRay } from './actors.js';
 import { startGame, updateMission, updateCutscene, updateTalk, inCutscene, objectiveTarget, onPlayerDied, onAlarm, retryCheckpoint, abandonMission, respawnFree, continueAfterEnd, bonusList, MISSION_LIST } from './mission.js';
 import { initAudio, setMuted, tickMusic, A } from './audio.js';
 import { toast } from './hud.js';
 import { TOUCH, initTouch, updateTouchUI } from './touch.js';
+import { initMinimap, updateMinimap } from './minimap.js';
 import { toggleMap, initMap, mapOpen } from './map.js';
 
 const $ = id => document.getElementById(id);
@@ -152,7 +153,7 @@ function followCamera(dt) {
     x = target.x + sx - Math.sin(c.yaw) * Math.cos(c.pitch) * d;
     z = target.z + sz - Math.cos(c.yaw) * Math.cos(c.pitch) * d;
     y = target.y + Math.sin(c.pitch) * d;
-    if (!wallBlocks(target.x, target.z, x, z, y) && !inBox(x, z, y)) break;
+    if (!wallBlocks(target.x, target.z, x, z, y) && !inBox(x, z, y) && !inCrown(x, y, z) && !inCrown((x + target.x) / 2, (y + target.y) / 2, (z + target.z) / 2, 0)) break;
   }
   y = Math.max(y, H(x, z) + .6, H((x + target.x) / 2, (z + target.z) / 2) + .8);
   camPos.set(x, y, z);
@@ -268,6 +269,7 @@ function tick(real) {
   }
   document.body.classList.toggle('cine', inCutscene());
   if (G.touchMode) updateTouchUI();
+  updateMinimap(dt);
   $('hud').classList.toggle('cine', inCutscene() || G.mode === 'talk');
   G.world.moonLight.position.copy(focus).addScaledVector(LIGHT_DIR, 140); G.world.moonLight.target.position.copy(focus);
   G.world.sun.position.copy(camera.position).addScaledVector(SUN_DIR, FAR * .8);
@@ -299,12 +301,14 @@ requestAnimationFrame(frame);
     composer.addPass(new OutputPass());
   } catch (e) { composer = null; }
   applyGfx();
+  initMinimap();
   ready = true;
   const has = loadProgress();
   $('loading').remove();
   $('startBtn').disabled = false; $('startBtn').textContent = has && G.progress.done > 0 ? 'New game' : 'Begin the campaign';
   if (has && (G.progress.done > 0 || G.progress.outposts.length)) { $('contBtn').style.display = ''; $('contBtn').textContent = `Continue as ${RANKS[G.progress.done]}`; }
   window.__G = G;
+  window.__audit = () => { const bad = []; const chk = (n, x, z) => { const h = H(x, z); if (h < -1.2) bad.push(`${n} in water at ${x | 0},${z | 0}`); if (Math.abs(x) > 630 || Math.abs(z) > 630) bad.push(`${n} off map`); }; for (const g of G.guards) if (!g.dead) chk('guard ' + (g.name || g.gid || g.id), g.pos.x, g.pos.z); for (const a of G.allies) chk('ally ' + a.name, a.pos.x, a.pos.z); for (const n of G.npcs) chk('npc ' + n.name, n.pos.x, n.pos.z); return bad; };
   window.__api = { startGame, retryCheckpoint, abandonMission, MISSION_LIST, objectiveTarget };
   window.__sim = (sec, step = 1 / 30) => { for (let t = 0; t < sec; t += step) tick(step); };
   window.__aimRay = aimRay; window.__los = los;

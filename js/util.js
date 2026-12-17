@@ -54,14 +54,14 @@ export const ROADS = [
   [[0, 108], [120, 112], [220, 108], [330, 40], [420, -60], [424, -101]],
   [[-60, 230], [-130, 80], [-150, -40], [-120, -150], [-108, -237]],
   [[-108, -237], [-20, -300], [40, -400], [70, -470]],
-  [[-108, -237], [-230, -232], [-300, -250]],
+  [[-108, -237], [-200, -236], [-250, -250], [-300, -250]],
 ];
 export const OUTPOSTS = [
   { id: 'o1', x: 150, z: 215, name: 'Ghod river camp' },
   { id: 'o2', x: -255, z: 55, name: 'Velhe watch post' },
   { id: 'o3', x: 205, z: -170, name: 'Koyna ford camp' },
   { id: 'o4', x: -300, z: -90, name: 'Bhor ghat post' },
-  { id: 'o5', x: 430, z: 230, name: 'Saswad toll post' },
+  { id: 'o5', x: 450, z: 244, name: 'Saswad toll post' },
   { id: 'o6', x: 200, z: -370, name: 'Nashik road camp' },
 ];
 
@@ -101,7 +101,8 @@ export function roadW(x, z) {
 export function khindInfo(x, z) {
   const K = KHIND, dx = K.bx - K.ax, dz = K.bz - K.az, L = Math.hypot(dx, dz);
   const t = ((x - K.ax) * dx + (z - K.az) * dz) / (L * L);
-  const d = segDist(x, z, K.ax, K.az, K.bx, K.bz);
+  // distance across the gorge (not to its end points), so both mouths stay open
+  const d = Math.abs((x - K.ax) * dz - (z - K.az) * dx) / L;
   return { t, d };
 }
 export function Hraw(x, z) {
@@ -115,7 +116,8 @@ export function Hraw(x, z) {
   const k = khindInfo(x, z);
   if (k.d < 70 && k.t > -.25 && k.t < 1.25) {
     const tt = clamp(k.t, 0, 1), floor = 8 + tt * 14 + (fbm(x * .2, z * .2) - .5) * 1.2;
-    const ridge = floor + 34 * sstep((k.d - 4.5) / 12) + (fbm(x * .07, z * .07) - .5) * 6 * sstep((k.d - 6) / 10);
+    const flare = Math.max(0, k.t - 1, -k.t) * 90; // the mouths open out like a funnel
+    const ridge = floor + 34 * sstep((k.d - 4.5 - flare) / 12) + (fbm(x * .07, z * .07) - .5) * 6 * sstep((k.d - 6 - flare) / 10);
     const m = (1 - sstep((k.d - 45) / 25)) * (1 - sstep((Math.abs(k.t - .5) - .5) / .25));
     y = lerp(y, Math.max(ridge, k.d > 18 ? y : -99), m);
   }

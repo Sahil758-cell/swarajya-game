@@ -23,7 +23,7 @@ function makeGrid(cell) {
     clear() { m.clear(); },
   };
 }
-G.cgrid = makeGrid(16); G.bgrid = makeGrid(24); G.tgrid = makeGrid(24);
+G.cgrid = makeGrid(16); G.bgrid = makeGrid(24); G.tgrid = makeGrid(24); G.crgrid = makeGrid(16);
 export function addCircle(x, z, cr, lr, ht, extra = {}) { const c = Object.assign({ x, z, cr, lr, ht, yb: H(x, z) }, extra); G.cgrid.add(c); return c; }
 export function addBox(x, z, hw, hd) { const b = { x, z, hw, hd }; G.bgrid.add(b); return b; }
 
@@ -184,6 +184,12 @@ export function los(ax, ay, az, bx, by, bz) {
   }
   G.losQ = (G.losQ || 0) + 1;
   return !blocked;
+}
+// is this point inside the leaves of a tree? (keeps the camera out of tree crowns)
+export function inCrown(x, y, z, pad = .5) {
+  let hit = false;
+  G.crgrid.query(x, z, 6, c => { if (hit) return; const dx = (x - c.x) / (c.r + pad), dy = (y - c.y) / (c.ry + pad), dz = (z - c.z) / (c.r + pad); if (dx * dx + dy * dy + dz * dz < 1) hit = true; });
+  return hit;
 }
 export function lightAt(x, y, z) {
   const g = grad(x, z); V.set(-g.x, 1, -g.z).normalize();
@@ -424,11 +430,13 @@ function vegetation(scene) {
         for (let k = 0; k < 2; k++) {
           const ox = (hash(t.x, k) - .5) * 1.8 * t.s, oz = (hash(k, t.z) - .5) * 1.8 * t.s, oy = (3.4 + k * .8) * t.s, ks = t.s * (1 + hash(k + t.x, t.z) * .5);
           M4.compose(V.set(t.x + ox, y + oy, t.z + oz), Q, S3.set(ks * 1.2, ks * .85, ks * 1.2)); crown.setMatrixAt(ci, M4);
+          G.crgrid.add({ x: t.x + ox, y: y + oy, z: t.z + oz, r: 1.6 * ks * 1.2, ry: 1.6 * ks * .85 });
           c.setRGB(.1 + hash(t.x, t.z + k) * .06, .18 + hash(t.z, t.x) * .09, .08); crown.setColorAt(ci++, c);
         }
       } else {
         M4.compose(V.set(t.x, y - .1, t.z), Q, S3.set(t.s, t.s, t.s)); tall.setMatrixAt(li++, M4);
         M4.compose(V.set(t.x, y + 6.3 * t.s, t.z), Q, S3.set(t.s * 1.5, t.s * .7, t.s * 1.5)); crown.setMatrixAt(ci, M4);
+        G.crgrid.add({ x: t.x, y: y + 6.3 * t.s, z: t.z, r: 1.6 * t.s * 1.5, ry: 1.6 * t.s * .7 });
         c.setRGB(.14, .2, .08); crown.setColorAt(ci++, c);
       }
       addCircle(t.x, t.z, .35 * t.s, 1.1 * t.s, 9 * t.s, { lb: 0 });
@@ -700,6 +708,14 @@ function khindDressing() {
   torch(bx + 3, K.az - 3, 2.2, { light: true }); torch(lerp(K.ax, K.bx, .35), K.az + 3, 2.2, { light: true });
   G.world.khindLine = { x: bx, z: K.az };
 }
+function afzalCamp() {
+  // Afzal Khan's war camp below Pratapgad (the Tiger's Claws mission)
+  const c = { x: 416, z: -82 }, r = rng(77);
+  for (let i = 0; i < 9; i++) { const a = i / 9 * TAU + r() * .3, rr = 11 + r() * 5; tent(c.x + Math.sin(a) * rr, c.z + Math.cos(a) * rr, 2.3, 3, MAT.tentGreen, a + PI); }
+  tent(c.x - 6, c.z - 7, 3.8, 4.6, MAT.tentRed, .4);
+  flagPole(c.x + 4, c.z - 9, 9, MAT.enemyFlag, .9).set(1);
+  torch(c.x + 5, c.z + 4, 2.2, { light: true }); torch(c.x - 6, c.z + 2, 2.2, { light: true });
+}
 function salherField() {
   const s = SITES.salher, r = rng(55);
   for (let i = 0; i < 14; i++) { const a = PI * .8 + r() * PI * .4, rr = 90 + r() * 30; tent(s.x + Math.sin(a) * rr, s.z + Math.cos(a) * rr, 2.6, 3.4, MAT.tentRed, r() * 6); }
@@ -756,7 +772,7 @@ export function buildWorld(progress) {
   sky(sc); sunSprites(sc); clouds(sc); progress && progress('Laying the Sahyadri');
   terrain(sc);
   for (const f of FORTS) { if (f.doors) f.gateState = f.id === 'torna' ? 'ajar' : 'open'; fort(f); }
-  tornaExtras(); village(); puneCamp(); khindDressing(); salherField(); outposts();
+  tornaExtras(); village(); puneCamp(); khindDressing(); salherField(); afzalCamp(); outposts();
   progress && progress('Growing the forests');
   vegetation(sc); grass(sc); water(sc); lightPool(sc); beacon(sc); particles(sc);
 }
@@ -809,6 +825,7 @@ export function mapCanvas(size = 512) {
     const wx = -HALF + (i + .5) / size * HALF * 2, wz = -HALF + (j + .5) / size * HALF * 2, y = H(wx, wz);
     const g = grad(wx, wz), shade = clamp(.8 + (-g.x * .7 - g.z * .7) * .6 + (y - 15) * .006, .3, 1.5);
     terrainColor(wx, wz, y, col);
+    if (y < WATER + .08) col.setRGB(.07, .16, .24);
     const k = (j * size + i) * 4;
     img.data[k] = clamp(col.r * 255 * shade * 1.6 + 18, 0, 255); img.data[k + 1] = clamp(col.g * 255 * shade * 1.6 + 16, 0, 255); img.data[k + 2] = clamp(col.b * 255 * shade * 1.6 + 22, 0, 255); img.data[k + 3] = 255;
   }
