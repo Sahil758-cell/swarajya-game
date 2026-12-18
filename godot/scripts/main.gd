@@ -13,6 +13,9 @@ var _auto: Array = []         # test script: [[frame, callable]]
 
 func _ready() -> void:
 	Game.main = self
+	# Marathi letters for the title and Devanagari text
+	var dev = load("res://fonts/tiro-devanagari-marathi-devanagari-400-normal.woff2")
+	if dev: ThemeDB.fallback_font.fallbacks = [dev]
 	hud = Hud.new(); add_child(hud)
 	hud.show_menu("loading")
 	cam = CamRig.new(); cam.far = 900; cam.current = true; add_child(cam)

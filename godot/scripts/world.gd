@@ -3,7 +3,6 @@ extends Node3D
 ## Builds the land of Swarajya from the exported data and runs day and night.
 
 var env: Environment
-var sky_mat: ProceduralSkyMaterial
 var sun: DirectionalLight3D
 var day = 0.0
 var dusk = 0.0
@@ -17,6 +16,9 @@ var winch_drum: Node3D
 var torch_nodes: Array = []
 var light_pool: Array[OmniLight3D] = []
 var quality = 1       # 0 fast, 1 best
+var grass: GrassField
+var terrain_mat: ShaderMaterial
+var sky_shader: ShaderMaterial
 
 func build() -> void:
 	_environment()
@@ -24,6 +26,7 @@ func build() -> void:
 	add_child(w)
 	_fix_materials(w)
 	_vegetation()
+	grass = GrassField.new(); add_child(grass); grass.setup(quality)
 	_water()
 	_torches()
 	_movers()
@@ -34,13 +37,17 @@ func _environment() -> void:
 	var we = WorldEnvironment.new()
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
-	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sky_curve = .12
-	var sky = Sky.new(); sky.sky_material = sky_mat
+	sky_shader = ShaderMaterial.new(); sky_shader.shader = load("res://shaders/sky.gdshader")
+	sky_shader.set_shader_parameter("clouds", _noise_tex(512, .006, 5, 3))
+	var sky = Sky.new(); sky.sky_material = sky_shader; sky.radiance_size = Sky.RADIANCE_SIZE_64
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = .9
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = .92
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.12
+	env.adjustment_contrast = 1.06
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_density = .0035
@@ -56,6 +63,19 @@ func _environment() -> void:
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	add_child(sun)
 
+func _noise_tex(size: int, freq: float, octaves := 4, sd := 1) -> ImageTexture:
+	var n := FastNoiseLite.new(); n.seed = sd; n.frequency = freq; n.fractal_octaves = octaves
+	var img := n.get_seamless_image(size, size, false, false, .1, true)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+func _terrain_material() -> ShaderMaterial:
+	if terrain_mat == null:
+		terrain_mat = ShaderMaterial.new(); terrain_mat.shader = load("res://shaders/terrain.gdshader")
+		terrain_mat.set_shader_parameter("noise_big", _noise_tex(256, .012, 4, 5))
+		terrain_mat.set_shader_parameter("noise_fine", _noise_tex(256, .05, 3, 9))
+	return terrain_mat
+
 func _fix_materials(n: Node) -> void:
 	# the HTML version used matte (Lambert) materials; keep them matte here too
 	if n is MeshInstance3D:
@@ -66,6 +86,9 @@ func _fix_materials(n: Node) -> void:
 			if m is BaseMaterial3D:
 				var bm: BaseMaterial3D = m
 				bm.roughness = 1.0; bm.metallic = 0.0; bm.metallic_specular = .15
+				# the big vertex-coloured material is the ground: give it the terrain shader
+				if bm.vertex_color_use_as_albedo and bm.albedo_texture != null and mi.mesh.surface_get_array_len(i) > 2000:
+					mi.set_surface_override_material(i, _terrain_material())
 	for c in n.get_children():
 		_fix_materials(c)
 
@@ -76,9 +99,12 @@ func _vegetation() -> void:
 		var m: Mesh = c.mesh
 		for i in m.get_surface_count():
 			var mt = m.surface_get_material(i)
-			if mt is BaseMaterial3D:
+			if mt is BaseMaterial3D and str(c.name).ends_with("_c"):
 				mt.roughness = 1.0; mt.metallic_specular = .1; mt.vertex_color_use_as_albedo = true; mt.albedo_color = Color.WHITE
-		meshes[str(c.name)] = m
+			elif mt is BaseMaterial3D:
+				mt.roughness = 1.0; mt.metallic_specular = .1
+		var nm := str(c.name)
+		meshes[nm.trim_suffix("_c")] = [m, nm.ends_with("_c")]
 	veg.free()
 	var idx: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/instances.json"))
 	var raw = FileAccess.get_file_as_bytes("res://data/instances.bin").to_float32_array()
@@ -86,8 +112,9 @@ func _vegetation() -> void:
 		if not meshes.has(e.mesh): continue
 		var mm = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = meshes[e.mesh]
+		var colored: bool = meshes[e.mesh][1]
+		mm.use_colors = colored
+		mm.mesh = meshes[e.mesh][0]
 		mm.instance_count = int(e.n)
 		var o = int(e.off)
 		var center = Vector3.ZERO
@@ -96,7 +123,7 @@ func _vegetation() -> void:
 			var b = Basis(Vector3(raw[k], raw[k + 1], raw[k + 2]), Vector3(raw[k + 3], raw[k + 4], raw[k + 5]), Vector3(raw[k + 6], raw[k + 7], raw[k + 8]))
 			var t = Transform3D(b, Vector3(raw[k + 9], raw[k + 10], raw[k + 11]))
 			mm.set_instance_transform(i, t)
-			mm.set_instance_color(i, Color(raw[k + 12], raw[k + 13], raw[k + 14]))
+			if colored: mm.set_instance_color(i, Color(raw[k + 12], raw[k + 13], raw[k + 14]))
 			center += t.origin
 		var mmi = MultiMeshInstance3D.new(); mmi.multimesh = mm
 		mmi.visibility_range_end = 240.0
@@ -191,22 +218,20 @@ func set_time(hour: float) -> void:
 	dusk = clampf(1.0 - absf(sun_dir.y + .02) / .22, 0, 1)
 	if sun_dir.y > -.03:
 		light_dir = sun_dir
-		sun.light_energy = lerpf(.35, 1.5, day)
+		sun.light_energy = lerpf(.3, 1.05, day)
 		sun.light_color = Color(1, .66, .38).lerp(Color(1, .95, .87), day)
 	else:
 		light_dir = moon_dir
 		sun.light_energy = .5 * (1 - dusk * .6)
 		sun.light_color = Color(.68, .76, 1)
 	sun.look_at_from_position(Vector3.ZERO, -light_dir, Vector3.UP if absf(light_dir.y) < .99 else Vector3.FORWARD)
-	var night_top = Color(.01, .016, .05); var night_hor = Color(.05, .07, .17)
-	sky_mat.sky_top_color = night_top.lerp(Color(.16, .36, .72), day)
-	sky_mat.sky_horizon_color = night_hor.lerp(Color(.62, .74, .88), day).lerp(Color(.95, .55, .32), dusk * .6)
-	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
-	sky_mat.ground_bottom_color = Color(.04, .05, .07).lerp(Color(.3, .32, .3), day)
-	sky_mat.sun_angle_max = 18.0
+	sky_shader.set_shader_parameter("day", day)
+	sky_shader.set_shader_parameter("dusk", dusk)
+	sky_shader.set_shader_parameter("sun_dir", sun_dir)
+	sky_shader.set_shader_parameter("moon_dir", moon_dir)
 	env.fog_light_color = Color(.07, .1, .22).lerp(Color(.66, .76, .88), day).lerp(Color(.8, .52, .38), dusk * .45)
 	env.fog_density = lerpf(.0045, .0022, day)
-	env.ambient_light_energy = lerpf(.55, 1.0, day)
+	env.ambient_light_energy = lerpf(.5, .72, day)
 	night = 1.0 - day * .9
 
 func light_at(p: Vector3) -> float:
@@ -224,6 +249,7 @@ func light_at(p: Vector3) -> float:
 
 func update(dt: float, focus: Vector3) -> void:
 	set_time(Game.tod)
+	grass.update(focus)
 	# give the 8 real lights to the lit torches nearest the player
 	var near: Array = []
 	for i in Level.torches.size():
