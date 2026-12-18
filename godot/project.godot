@@ -1,0 +1,26 @@
+; Swarajya: Mavala te Sarsenapati — Godot 4 version
+config_version=5
+
+[application]
+config/name="Swarajya: Mavala te Sarsenapati"
+config/description="Open-world Maratha adventure: rise from Mavala to Sarsenapati."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+
+[autoload]
+Game="*res://scripts/game.gd"
+Level="*res://scripts/level.gd"
+Voice="*res://scripts/voice.gd"
+Sfx="*res://scripts/sfx.gd"
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=2
